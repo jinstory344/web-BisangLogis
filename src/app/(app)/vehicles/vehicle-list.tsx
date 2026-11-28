@@ -202,7 +202,7 @@ export function VehicleList({
 
       <section className="-mx-4">
         <div className={cn("sticky z-20 flex h-11 items-center justify-between bg-background px-4 text-sm text-muted-foreground", "border-b", UNDER_STICKY_HEAD)}>
-          {/* 누르면 전체 목록을 접고 펴기(접은 상태는 휴대폰에 기억) */}
+          {/* 누르면 전체 목록을 접고 펴기(열 때는 늘 펼친 채) */}
           <button
             type="button"
             aria-expanded={isOthersOpen}
