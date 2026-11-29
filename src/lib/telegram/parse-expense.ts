@@ -9,6 +9,7 @@ import {
   squash,
   type ParseResult,
 } from "@/lib/telegram/parse-sale"
+import { isSpokenLine, splitSpoken } from "@/lib/telegram/spoken"
 
 /**
  * 텔레그램 지출 메시지: 금액·날짜·결제방법(카드/이체/현금/토스/카카오)·분류(소분류 앞글자, 또는 "차량,주유비")는 아무 줄에나,
@@ -126,7 +127,7 @@ function parseMoneyLine(
     amount = value
   }
   // 카드 이름 하나만 있는 줄은 아래에서 따로 본다 (분류 이름과 겹칠 수 있어 금액 줄로 보지 않는다)
-  return amount === null && payment === null && months === null
+  return amount === null && payment === null && months === null && liters === null
     ? null
     : { amount, payment, months, card, liters }
 }
@@ -153,9 +154,17 @@ function parseCategoryLine(
 }
 
 export function parseExpenseLines(
-  lines: string[],
+  input: string[],
   ctx: { today: string; categories: ExpenseCategoryOption[]; cards?: readonly string[] }
 ): ParseResult<ParsedExpense> {
+  // 말로 한 줄에 넣은 메시지 → 한 줄에 하나로 ("차량 주유비" → "차량,주유비")
+  const cardNames = ctx.cards ?? []
+  const lines = isSpokenLine(input)
+    ? splitSpoken(input[0], {
+        names: [...cardNames, ...cardNames.map((c) => `${c}카드`), ...ctx.categories.map((c) => c.minor)],
+        heads: [...new Set(ctx.categories.map((c) => c.major))],
+      })
+    : input
   let date: string | null = null
   let amount: number | null = null
   let payment: ExpensePaymentMethod | null = null

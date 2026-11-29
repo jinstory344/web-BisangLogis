@@ -1,4 +1,5 @@
 import type { PaymentMethod } from "@/lib/supabase/database.types"
+import { isSpokenLine, splitSpoken } from "@/lib/telegram/spoken"
 
 /**
  * 텔레그램 봇 메시지 → 매출 등록 값.
@@ -279,9 +280,18 @@ export function parseWeightLine(line: string): number | null {
 const SALE_PHONE = /(01\d[-\s]?\d{3,4}[-\s]?\d{4})/
 
 export function parseSaleLines(
-  lines: string[],
+  input: string[],
   ctx: { today: string; sources: SaleSourceOption[]; clients: ClientOption[] }
 ): ParseResult<ParsedSale> {
+  // 말로 한 줄에 넣은 메시지 → 한 줄에 하나로
+  const subs = ctx.sources.flatMap((s) => (s.sub ? [s.sub] : []))
+  const lines = isSpokenLine(input)
+    ? splitSpoken(input[0], {
+        names: [...ctx.clients.map((c) => c.name), ...subs],
+        people: ctx.clients.map((c) => c.name),
+        heads: [...ctx.sources.map((s) => s.major), ...Object.keys(SOURCE_ALIASES), ...subs],
+      })
+    : input
   let date: string | null = null
   let amount: number | null = null
   let payment: PaymentMethod | null = null

@@ -10,6 +10,7 @@ import {
   type ClientOption,
   type ParseResult,
 } from "@/lib/telegram/parse-sale"
+import { isSpokenLine, splitSpoken } from "@/lib/telegram/spoken"
 
 // 물량·무게 읽기는 매출과 같이 쓴다(매출 파일에 있음). 예전처럼 여기서도 꺼내 쓸 수 있게.
 export { parseLoadLine, parseWeightLine }
@@ -149,9 +150,12 @@ export function parseVehicleLine(line: string): { plateNo: string; name: string 
 }
 
 export function parseDispatchLines(
-  lines: string[],
+  input: string[],
   ctx: { today: string; clients: ClientOption[]; vehicles: VehicleOption[]; recentClientIds?: string[] }
 ): ParseResult<ParsedDispatch> {
+  // 말로 한 줄에 넣은 메시지 → 한 줄에 하나로 ("아토무역 이재근"은 거래처+담당자 한 줄)
+  const clientNames = ctx.clients.map((c) => c.name)
+  const lines = isSpokenLine(input) ? splitSpoken(input[0], { names: clientNames, people: clientNames }) : input
   let date: string | null = null
   let dropoff: DropoffType | null = null
   let freight: number | null = null

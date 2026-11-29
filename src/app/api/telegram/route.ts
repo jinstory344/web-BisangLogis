@@ -30,6 +30,12 @@ export const dynamic = "force-dynamic"
 const HELP = [
   "첫 줄에 종류(매출·지출·배차, 줄여서 매·지·배 또는 ㅁㅊ·ㅈㅊ·ㅂㅊ), 다음 줄부터 한 줄에 하나씩 써 주세요.",
   "",
+  "🎤 말로 한 줄에 넣어도 돼요 (키보드 마이크):",
+  "매출 평택에서 이천까지 15만 원 현금",
+  "지출 주유 8만 원 카드 50리터",
+  "배차 아토무역 이재근 평택에서 이천까지 33만 원 수수료 2만 원 냉동 3 김진승",
+  "· 상차지는 '~에서', 하차지는 '~까지'를 붙여 말하면 가장 정확해요",
+  "",
   "매출 예:",
   "매출",
   "75만",
@@ -457,8 +463,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true })
     }
 
-    const lines = (update.message?.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
-    const kind = lines.length > 0 ? detectKind(lines[0]) : null
+    let lines = (update.message?.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
+    let kind = lines.length > 0 ? detectKind(lines[0]) : null
+    // 말로 한 줄에 다 넣은 메시지("매출 평택에서 이천까지 15만 원"): 첫 단어가 종류
+    if (kind === null && lines.length === 1) {
+      const spoken = lines[0].match(/^(\S+?)[,.]?\s+(.+)$/)
+      const spokenKind = spoken ? detectKind(spoken[1]) : null
+      if (spoken && spokenKind) {
+        kind = spokenKind
+        lines = [spoken[1], spoken[2]]
+      }
+    }
     // 종류 바로 아래 "1123"·"11 23"은 날짜(11/23)로
     const body = normalizeLeadingDate(lines.slice(1))
     if (kind === "sale") {
