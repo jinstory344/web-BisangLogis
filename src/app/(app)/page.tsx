@@ -1,5 +1,6 @@
-import { cache, Suspense } from "react"
+import { cache, Suspense, type ReactNode } from "react"
 
+import { ChristmasBand, isChristmasSeason } from "@/components/layout/christmas-band"
 import { HomeTitle } from "@/components/layout/home-title"
 import { PageTitle } from "@/components/layout/page-title"
 import { StickyHead } from "@/components/layout/sticky-head"
@@ -30,6 +31,7 @@ import {
   type LedgerView,
 } from "@/lib/ledger"
 import { createClient } from "@/lib/supabase/server"
+import { cn } from "@/lib/utils"
 
 import {
   fetchAmountRows,
@@ -192,6 +194,8 @@ export default async function LedgerPage({
   const slot: SlotProps = { view, anchor, kind, today }
   // 서버가 이 화면을 그린 시각 — 폰에 저장해 둔 옛 화면으로 열렸는지 알아보는 데 쓴다
 
+  const christmas = isChristmasSeason(today)
+
   return (
     <div className="px-4 pb-4">
       <div className="mx-auto max-w-3xl">
@@ -201,8 +205,9 @@ export default async function LedgerPage({
           className="flex flex-col"
         >
           {/* 위에 고정되는 부분: 목록을 내려도 제목·날짜·보기 탭·합계·미입금이 계속 보인다 */}
-          <StickyHead className="z-30 -mx-4 px-4 pt-6">
-            {/* 가계부 앱처럼: 왼쪽 검색 · 가운데 제목 */}
+          <StickyHead className={cn("z-30 -mx-4 px-4", christmas ? "pt-0" : "pt-6")}>
+            {/* 가계부 앱처럼: 왼쪽 검색 · 가운데 제목 (12월에는 초록 띠 + 눈) */}
+            <HeadBand christmas={christmas}>
             <header className="grid grid-cols-[2.5rem_1fr_2.5rem] items-center">
               <SearchButton />
               <PageTitle title={<HomeTitle />} barClassName="bg-red-400" />
@@ -219,6 +224,7 @@ export default async function LedgerPage({
                 />
               )}
             </header>
+            </HeadBand>
             {/* 제목과 보기 탭 사이를 넉넉히 */}
             <div className="mt-3">
               <LedgerViewTabs view={view} anchor={anchor} />
@@ -235,4 +241,8 @@ export default async function LedgerPage({
       </div>
     </div>
   )
+}
+
+function HeadBand({ christmas, children }: { christmas: boolean; children: ReactNode }) {
+  return christmas ? <ChristmasBand>{children}</ChristmasBand> : <>{children}</>
 }

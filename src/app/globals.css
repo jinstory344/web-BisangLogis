@@ -343,3 +343,18 @@
     background-image: none;
   }
 }
+
+/* 12월 HOME 머리의 눈 (ChristmasBand) — 폰에서 '동작 줄이기'를 켜면 멈춘다 */
+@keyframes snowfall {
+  to {
+    transform: translate(var(--drift, 10px), 150px);
+  }
+}
+.snowflake {
+  animation: snowfall linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .snowflake {
+    animation: none;
+  }
+}
