@@ -206,7 +206,7 @@ export default async function LedgerPage({
         >
           {/* 위에 고정되는 부분: 목록을 내려도 제목·날짜·보기 탭·합계·미입금이 계속 보인다 */}
           <StickyHead className={cn("z-30 -mx-4 px-4", christmas ? "pt-0" : "pt-6")}>
-            {/* 가계부 앱처럼: 왼쪽 검색 · 가운데 제목 (12월에는 초록 띠 + 눈) */}
+            {/* 가계부 앱처럼: 왼쪽 검색 · 가운데 제목 (12월에는 남색 밤하늘 띠 + 눈) */}
             <HeadBand christmas={christmas}>
             <header className="grid grid-cols-[2.5rem_1fr_2.5rem] items-center">
               <SearchButton />

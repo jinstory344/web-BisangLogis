@@ -14,10 +14,10 @@ const FLAKES = Array.from({ length: 26 }, (_, i) => ({
   drift: (i % 2 ? 1 : -1) * (8 + ((i * 3) % 12)),
 }))
 
-/** 초록 띠 + 천천히 내리는 눈. 안의 내용(검색·제목·달력)은 눈 위에 그려진다. */
+/** 밤하늘 남색 띠 + 천천히 내리는 눈. 안의 내용(검색·제목·달력)은 눈 위에 그려진다. */
 export function ChristmasBand({ children }: { children: ReactNode }) {
   return (
-    <div className="relative -mx-4 overflow-hidden bg-[#1d5232] px-4 pt-7 pb-5">
+    <div className="relative -mx-4 overflow-hidden bg-linear-to-b from-[#1b2540] to-[#26385a] px-4 pt-7 pb-5">
       <div aria-hidden className="pointer-events-none absolute inset-0">
         {FLAKES.map((flake, i) => (
           <span
