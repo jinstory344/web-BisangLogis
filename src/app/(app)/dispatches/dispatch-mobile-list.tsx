@@ -38,16 +38,27 @@ function clientNameOf(
   return dispatch.client_id ? (clientNameMap[dispatch.client_id] ?? "-") : "-"
 }
 
-/** 행 둘째 줄: 차주 이름(흰색, 조금 크게) · 차량번호 (차량을 아직 정하지 않았으면 "차량 미정") */
+/**
+ * 행 둘째 줄: 차주 이름(흰색, 조금 크게) · 전화번호(차량번호보다 밝게) · 차량번호
+ * (차량을 아직 정하지 않았으면 "차량 미정")
+ */
 function VehicleLine({ dispatch }: { dispatch: DispatchRow }) {
   const name = dispatch.driver_name_snapshot?.trim()
+  const phone = dispatch.driver_phone_snapshot?.trim()
   const plate = dispatch.plate_no_snapshot?.trim()
-  if (!name && !plate) return <>차량 미정</>
+  if (!name && !phone && !plate) return <>차량 미정</>
+  const parts: ReactNode[] = []
+  if (name) parts.push(<span key="name" className="text-[13px] text-foreground">{name}</span>)
+  if (phone) parts.push(<span key="phone" className="text-foreground/75 tabular-nums">{phone}</span>)
+  if (plate) parts.push(<span key="plate">{plate}</span>)
   return (
     <>
-      {name ? <span className="text-[13px] text-foreground">{name}</span> : null}
-      {name && plate ? " · " : null}
-      {plate}
+      {parts.map((part, i) => (
+        <span key={i}>
+          {i > 0 ? " · " : null}
+          {part}
+        </span>
+      ))}
     </>
   )
 }
