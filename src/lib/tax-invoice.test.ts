@@ -192,8 +192,8 @@ describe("buildTaxInvoiceItems (대상·월 합산 묶기)", () => {
       clients,
       OPTS
     )
-    expect(itemsForTab(items, "pending").map((i) => i.writeDate)).toEqual(["2026-12-02", "2026-12-07"])
-    expect(itemsForTab(items, "scheduled").map((i) => i.writeDate)).toEqual(["2026-12-10", "2026-12-20"])
+    expect(itemsForTab(items, "pending").map((i) => i.writeDate)).toEqual(["2026-12-07", "2026-12-02"])
+    expect(itemsForTab(items, "scheduled").map((i) => i.writeDate)).toEqual(["2026-12-20", "2026-12-10"])
     expect(itemsForTab(items, "issued").map((i) => i.writeDate)).toEqual(["2026-12-01", "2026-12-03"])
   })
 })

@@ -267,7 +267,8 @@ export function itemsForTab(items: TaxInvoiceItem[], tab: TaxInvoiceTab): TaxInv
   if (tab === "issued") {
     return picked.sort((a, b) => (b.issuedAt ?? "").localeCompare(a.issuedAt ?? "") || b.writeDate.localeCompare(a.writeDate))
   }
-  return picked.sort((a, b) => a.writeDate.localeCompare(b.writeDate) || a.partyName.localeCompare(b.partyName, "ko"))
+  // 최근 날짜(작성일자)부터 위에
+  return picked.sort((a, b) => b.writeDate.localeCompare(a.writeDate) || a.partyName.localeCompare(b.partyName, "ko"))
 }
 
 /** 목록 줄 제목: 건별 "거래처", 월 합산 "조은푸드 12월 · 18건 합계" */
