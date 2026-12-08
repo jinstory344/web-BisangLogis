@@ -17,7 +17,7 @@ const FLAKES = Array.from({ length: 26 }, (_, i) => ({
 /** 크리스마스 빨강 띠 + 천천히 내리는 눈. 안의 내용(검색·제목·달력)은 눈 위에 그려진다. */
 export function ChristmasBand({ children }: { children: ReactNode }) {
   return (
-    <div className="relative -mx-4 overflow-hidden bg-linear-to-b from-[#7a1419] to-[#a8232b] px-4 pt-7 pb-5">
+    <div className="relative -mx-4 overflow-hidden bg-linear-to-b from-[#7a1419] to-[#a8232b] px-4 pt-9 pb-12">
       <div aria-hidden className="pointer-events-none absolute inset-0">
         {FLAKES.map((flake, i) => (
           <span
@@ -36,6 +36,19 @@ export function ChristmasBand({ children }: { children: ReactNode }) {
           />
         ))}
       </div>
+      {/* 맨 아래 하얀 눈 언덕 (물결) */}
+      <svg
+        aria-hidden
+        viewBox="0 0 400 36"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-9 w-full"
+      >
+        <path
+          d="M0 18 C40 2 85 2 125 14 C165 28 195 30 235 16 C275 2 325 2 362 14 C382 20 394 20 400 17 L400 36 L0 36 Z"
+          fill="#eef1f4"
+        />
+        <path d="M0 27 C60 18 110 33 170 27 C230 21 290 35 400 25 L400 36 L0 36 Z" fill="#dfe5eb" />
+      </svg>
       <div className="relative">{children}</div>
     </div>
   )
