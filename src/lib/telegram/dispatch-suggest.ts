@@ -73,6 +73,37 @@ export function clientRoutes(history: HistoryRow[], clientId: string, limit = 8)
     .map(({ last: _last, ...route }) => route)
 }
 
+/** 한 거래처의 상차지 후보: 자주 쓴 것 먼저, 같으면 최근 (history는 최근 것이 앞) */
+export function clientOrigins(history: HistoryRow[], clientId: string, limit = 12): string[] {
+  const map = new Map<string, { origin: string; count: number; first: number }>()
+  history.forEach((row, index) => {
+    if (row.client_id !== clientId) return
+    const k = key(row.origin)
+    const found = map.get(k)
+    if (found) found.count += 1
+    else map.set(k, { origin: row.origin, count: 1, first: index })
+  })
+  return [...map.values()]
+    .sort((a, b) => b.count - a.count || a.first - b.first)
+    .slice(0, limit)
+    .map((o) => o.origin)
+}
+
+/** 그 거래처·그 상차지로 간 하차지 후보(지난 운임·수수료 포함) */
+export function originDestinations(
+  history: HistoryRow[],
+  clientId: string,
+  origin: string,
+  limit = 24
+): RouteOption[] {
+  const k = key(origin)
+  return clientRoutes(
+    history.filter((r) => key(r.origin) === k),
+    clientId,
+    limit
+  )
+}
+
 /** 경로가 정확히 같은 지난 배차의 거래처가 한 곳뿐이면 그 거래처 */
 export function guessClientByRoute(history: HistoryRow[], origin: string, destination: string): string | null {
   const k = routeKey(origin, destination)

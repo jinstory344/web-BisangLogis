@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  clientOrigins,
   clientRoutes,
   feeFor,
   guessClientByRoute,
   hospitalMode,
   joinHospitals,
+  originDestinations,
   rankClients,
   splitHospitals,
   type HistoryRow,
@@ -87,6 +89,14 @@ describe("버튼 후보", () => {
     const routes = clientRoutes(history, "ato")
     expect(routes[0]).toMatchObject({ origin: "부산3곳", destination: "에스엔씨메이드", freight: 200000, count: 2 })
     expect(routes[1].destination).toBe("인천쿠팡17센터")
+  })
+
+  it("상차지 → 그 상차지의 하차지", () => {
+    expect(clientOrigins(history, "ato")).toEqual(["부산3곳", "부산서구"])
+    const dests = originDestinations(history, "ato", "부산 3곳")
+    expect(dests).toHaveLength(1)
+    expect(dests[0]).toMatchObject({ destination: "에스엔씨메이드", freight: 200000, count: 2 })
+    expect(originDestinations(history, "ato", "부산서구")[0].destination).toBe("인천쿠팡17센터")
   })
 
   it("경로로 거래처 찾기 (띄어쓰기 무시)", () => {
