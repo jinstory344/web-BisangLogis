@@ -353,8 +353,26 @@
 .snowflake {
   animation: snowfall linear infinite;
 }
+@keyframes twinkle {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.25; transform: scale(0.6); }
+}
+.twinkle {
+  animation: twinkle 2.4s ease-in-out infinite;
+}
+/* 썰매: 16초마다 6초 동안 오른쪽 → 왼쪽으로 지나가고 나머지는 화면 밖에서 쉰다 */
+@keyframes sleigh {
+  0% { transform: translateX(0); }
+  40%, 100% { transform: translateX(calc(-100vw - 100%)); }
+}
+.sleigh {
+  animation: sleigh 16s linear infinite;
+  animation-delay: 2s;
+}
 @media (prefers-reduced-motion: reduce) {
-  .snowflake {
+  .snowflake,
+  .twinkle,
+  .sleigh {
     animation: none;
   }
 }

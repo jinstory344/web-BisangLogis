@@ -7,8 +7,8 @@ import { cn } from "@/lib/utils"
 export function HomeTitle() {
   if (isChristmasSeason(getTodayInSeoul())) {
     return (
-      <span className={cn(christmasFont.className, "text-[34px] leading-8 font-normal whitespace-nowrap text-white")}>
-        Merry Christmas!
+      <span className={cn(christmasFont.className, "text-[34px] leading-8 font-normal whitespace-nowrap")}>
+        <span className="text-[#e5484d]">Merry</span> <span className="text-[#5bb974]">Christmas!</span>
       </span>
     )
   }

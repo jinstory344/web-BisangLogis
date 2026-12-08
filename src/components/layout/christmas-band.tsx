@@ -14,10 +14,37 @@ const FLAKES = Array.from({ length: 26 }, (_, i) => ({
   drift: (i % 2 ? 1 : -1) * (8 + ((i * 3) % 12)),
 }))
 
-/** 크리스마스 빨강 띠 + 천천히 내리는 눈. 안의 내용(검색·제목·달력)은 눈 위에 그려진다. */
-export function ChristmasBand({ children }: { children: ReactNode }) {
+// 반짝이는 별 자리 (가로 %, 위에서 px, 크기 px, 늦게 시작 s)
+const STARS = [
+  [6, 8, 11, 0],
+  [27, 4, 9, 0.8],
+  [44, 14, 8, 1.6],
+  [63, 5, 10, 0.4],
+  [84, 12, 9, 1.2],
+  [95, 30, 8, 2],
+  [3, 40, 8, 1.4],
+] as const
+
+/**
+ * 어두운 바탕 + 천천히 내리는 눈 + 반짝이는 별 + 눈 언덕 위 트리·눈사람 + 가끔 지나가는 루돌프 썰매.
+ * 안의 내용(검색·제목·달력)은 그 위에 그려진다.
+ */
+export function ChristmasBand({ children, className = "bg-background" }: { children: ReactNode; className?: string }) {
   return (
-    <div className="relative -mx-4 overflow-hidden bg-linear-to-b from-[#7a1419] to-[#a8232b] px-4 pt-9 pb-12">
+    <div className={`relative -mx-4 overflow-hidden px-4 pt-9 pb-12 ${className}`}>
+      <div aria-hidden className="pointer-events-none absolute inset-0">
+        {STARS.map(([left, top, size, delay], i) => (
+          <span
+            key={i}
+            className="twinkle absolute leading-none text-[#fac775]"
+            style={{ left: `${left}%`, top, fontSize: size, animationDelay: `${delay}s` }}
+          >
+            ✦
+          </span>
+        ))}
+        {/* 오른쪽에서 왼쪽으로 가끔 지나가는 루돌프 썰매 */}
+        <span className="sleigh absolute top-1 left-full text-[15px] leading-none whitespace-nowrap">🦌🦌🛷🎅</span>
+      </div>
       <div aria-hidden className="pointer-events-none absolute inset-0">
         {FLAKES.map((flake, i) => (
           <span
@@ -49,6 +76,9 @@ export function ChristmasBand({ children }: { children: ReactNode }) {
         />
         <path d="M0 27 C60 18 110 33 170 27 C230 21 290 35 400 25 L400 36 L0 36 Z" fill="#dfe5eb" />
       </svg>
+      {/* 눈 언덕 위 트리(왼쪽 언덕)와 눈사람(오른쪽 언덕) */}
+      <span aria-hidden className="pointer-events-none absolute bottom-[22px] left-[17%] text-[22px] leading-none">🎄</span>
+      <span aria-hidden className="pointer-events-none absolute bottom-[24px] left-[77%] text-[26px] leading-none">⛄</span>
       <div className="relative">{children}</div>
     </div>
   )

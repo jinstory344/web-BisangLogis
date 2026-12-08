@@ -206,11 +206,11 @@ export default async function LedgerPage({
         >
           {/* 위에 고정되는 부분: 목록을 내려도 제목·날짜·보기 탭·합계·미입금이 계속 보인다 */}
           <StickyHead className={cn("z-30 -mx-4 px-4", christmas ? "pt-0" : "pt-6")}>
-            {/* 가계부 앱처럼: 왼쪽 검색 · 가운데 제목 (12월에는 빨강 띠 + 눈, 밑줄은 초록) */}
+            {/* 가계부 앱처럼: 왼쪽 검색 · 가운데 제목 (12월에는 눈·별·눈 언덕·썰매, 제목 빨강·초록) */}
             <HeadBand christmas={christmas}>
             <header className="grid grid-cols-[2.5rem_1fr_2.5rem] items-center">
               <SearchButton />
-              <PageTitle title={<HomeTitle />} barClassName={christmas ? "bg-[#97c459]" : "bg-red-400"} />
+              <PageTitle title={<HomeTitle />} barClassName={christmas ? "bg-white/70" : "bg-red-400"} />
               {/* 오른쪽 끝 달력 아이콘: 누르면 달(월별 보기는 해) 고르기. 이전·다음은 좌우로 쓸어 넘긴다. 연별은 전체라 없음 */}
               {view === "year" ? (
                 <span aria-hidden />
