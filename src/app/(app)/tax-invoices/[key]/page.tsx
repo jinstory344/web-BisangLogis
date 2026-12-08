@@ -6,18 +6,21 @@ import { FormPageHeader } from "@/components/form/form-page-header"
 import { formatMonthDay, getMonthRange, getTodayInSeoul, toSeoulDate } from "@/lib/date"
 import { formatKRW } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
+import { invoicePartyFormDefaults, invoicePartyToFormValues } from "@/lib/invoice-party"
 import {
-  buildTaxInvoiceItems,
   parseTaxKey,
   taxCopyFields,
   taxItemTitle,
+  type TaxInvoiceItem,
   type TaxInvoiceStatus,
 } from "@/lib/tax-invoice"
-import { loadTaxInvoiceData } from "@/lib/tax-invoice-data"
+import { loadTaxInvoiceData, taxItemsFromData } from "@/lib/tax-invoice-data"
 import { cn } from "@/lib/utils"
 
+import { BillingNameForm } from "./billing-name-form"
 import { CopyFieldList } from "./copy-field-list"
 import { IssueButton } from "./issue-button"
+import { PartyInfoToggle } from "./party-info-toggle"
 
 export const metadata: Metadata = {
   title: "계산서 · 비상로지스",
@@ -55,9 +58,7 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
     )
   }
   const today = getTodayInSeoul()
-  const item = buildTaxInvoiceItems(data.sales, data.clients, { startDate: data.startDate, today }).find(
-    (i) => i.key === key
-  )
+  const item = taxItemsFromData(data, today).find((i) => i.key === key)
 
   return (
     <div className="px-4 pb-8 md:p-6">
@@ -83,30 +84,7 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
               <h2 className="text-lg leading-snug font-semibold break-keep">{taxItemTitle(item)}</h2>
             </div>
 
-            {item.missingClient ? (
-              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
-                <p className="font-medium text-destructive">거래처 연결 필요</p>
-                <p className="mt-0.5 text-muted-foreground">
-                  매출에 거래처를 골라야 사업자 정보가 채워져요.
-                </p>
-                <Link
-                  href={`/sales/${item.saleIds[0]}/edit`}
-                  className="mt-2 inline-block font-medium underline underline-offset-2"
-                >
-                  매출 수정하러 가기
-                </Link>
-              </div>
-            ) : item.missingFields.length > 0 && item.client ? (
-              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm">
-                <p className="font-medium text-destructive">사업자 정보에 빈 칸이 있어요</p>
-                <Link
-                  href={`/clients/${item.client.id}/edit`}
-                  className="mt-1 inline-block font-medium underline underline-offset-2"
-                >
-                  거래처 정보 채우기
-                </Link>
-              </div>
-            ) : null}
+            <RecipientSection item={item} />
 
             <CopyFieldList fields={taxCopyFields(item)} />
 
@@ -140,6 +118,104 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+const WARN_BOX = "rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm"
+
+/**
+ * 계산서 받을 곳 안내:
+ * - 청구처 이름이 비면 바로 적기
+ * - 사업자 정보가 없으면 [사업자 정보 넣기](붙여 넣기)
+ * - 청구처 사업자 정보로 채웠으면 [고치기]
+ * - 거래처(연결·같은 이름) 정보에 빈 칸이 있으면 거래처 수정 링크
+ */
+function RecipientSection({ item }: { item: TaxInvoiceItem }) {
+  const recipient = item.recipient
+  const sale = item.sales[0]
+
+  if (recipient.kind === "NEED_NAME") {
+    return (
+      <div className={cn(WARN_BOX, "flex flex-col gap-2")}>
+        <div>
+          <p className="font-medium text-destructive">청구처 입력 필요</p>
+          <p className="mt-0.5 text-muted-foreground">계산서를 받을 곳(업체 이름)을 적어 주세요.</p>
+        </div>
+        <BillingNameForm saleId={sale.id} orderer={sale.source_minor?.trim() || null} />
+      </div>
+    )
+  }
+
+  if (recipient.kind === "NEED_INFO") {
+    return (
+      <div className={cn(WARN_BOX, "flex flex-col gap-2")}>
+        <div>
+          <p className="font-medium text-destructive">사업자 정보 입력 필요</p>
+          <p className="mt-0.5 text-muted-foreground">
+            &lsquo;{recipient.billingName}&rsquo;의 사업자 정보가 없어요. 문자로 받은 정보를 붙여 넣으면 같은 청구처의 다른 매출도 자동으로 채워져요.
+          </p>
+        </div>
+        <PartyInfoToggle
+          label="사업자 정보 넣기"
+          partyId={null}
+          initial={{ ...invoicePartyFormDefaults, name: recipient.billingName }}
+          saleId={sale.id}
+          billingName={recipient.billingName}
+        />
+      </div>
+    )
+  }
+
+  if (recipient.kind === "PARTY") {
+    return (
+      <div className={cn("flex flex-col gap-2", item.missingFields.length > 0 && cn(WARN_BOX, "gap-2"))}>
+        <p className={cn("px-1 text-sm", item.missingFields.length > 0 ? "font-medium text-destructive" : "text-muted-foreground")}>
+          {item.missingFields.length > 0
+            ? "청구처 사업자 정보에 빈 칸이 있어요"
+            : "청구처 사업자 정보로 채웠어요"}
+        </p>
+        <PartyInfoToggle
+          label="사업자 정보 고치기"
+          variant="outline"
+          partyId={recipient.party.id}
+          initial={invoicePartyToFormValues(recipient.party)}
+          saleId={sale.id}
+          billingName={recipient.billingName}
+        />
+      </div>
+    )
+  }
+
+  if (recipient.kind === "CLIENT_NAME") {
+    return (
+      <div className={item.missingFields.length > 0 ? WARN_BOX : "px-1 text-sm text-muted-foreground"}>
+        <p className={item.missingFields.length > 0 ? "font-medium text-destructive" : undefined}>
+          {item.missingFields.length > 0
+            ? `거래처 '${recipient.client.name}' 사업자 정보에 빈 칸이 있어요`
+            : `같은 이름의 거래처 '${recipient.client.name}' 정보로 채웠어요`}
+        </p>
+        <Link
+          href={`/clients/${recipient.client.id}/edit`}
+          className="mt-1 inline-block font-medium underline underline-offset-2"
+        >
+          거래처 정보 {item.missingFields.length > 0 ? "채우기" : "보기"}
+        </Link>
+      </div>
+    )
+  }
+
+  // 연결된 거래처
+  if (item.missingFields.length === 0) return null
+  return (
+    <div className={WARN_BOX}>
+      <p className="font-medium text-destructive">사업자 정보에 빈 칸이 있어요</p>
+      <Link
+        href={`/clients/${recipient.client.id}/edit`}
+        className="mt-1 inline-block font-medium underline underline-offset-2"
+      >
+        거래처 정보 채우기
+      </Link>
     </div>
   )
 }

@@ -3,10 +3,13 @@ import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 import { getTodayInSeoul } from "@/lib/date"
+import { INVOICE_PARTY_COLUMNS, type TaxInvoiceParty } from "@/lib/invoice-party"
 import type { Database, SaleRow } from "@/lib/supabase/database.types"
 import {
+  buildTaxInvoiceItems,
   DEFAULT_TAX_INVOICE_START_DATE,
   saleTaxBadge,
+  type TaxInvoiceItem,
   type SaleTaxBadges,
   type TaxClient,
   type TaxSale,
@@ -41,14 +44,52 @@ export async function getTaxClients(supabase: Db, ids: string[]): Promise<TaxCli
   return data
 }
 
+/** 살아 있는 청구처 사업자 정보 전부 (이름 대조용) */
+export async function getInvoiceParties(supabase: Db): Promise<TaxInvoiceParty[]> {
+  const { data, error } = await supabase
+    .from("invoice_parties")
+    .select(INVOICE_PARTY_COLUMNS)
+    .is("deleted_at", null)
+    .order("name")
+  if (error) throw new Error(`청구처 사업자 정보를 못 읽었어요: ${error.message}`)
+  return data
+}
+
+/** 이름 대조용 살아 있는 거래처 전부 */
+async function getNameClients(supabase: Db): Promise<TaxClient[]> {
+  const { data, error } = await supabase.from("clients").select(TAX_CLIENT_COLUMNS).is("deleted_at", null)
+  if (error) throw new Error(`거래처를 못 읽었어요: ${error.message}`)
+  return data
+}
+
+export type TaxInvoiceData = {
+  startDate: string
+  sales: TaxSale[]
+  clients: TaxClient[]
+  /** 거래처 연결 없는 매출이 있을 때만 채운다 (받을 곳 찾기용) */
+  parties: TaxInvoiceParty[]
+  nameClients: TaxClient[]
+}
+
+/** 불러온 데이터 → 계산서 목록 */
+export function taxItemsFromData(data: TaxInvoiceData, today: string): TaxInvoiceItem[] {
+  return buildTaxInvoiceItems(data.sales, data.clients, {
+    startDate: data.startDate,
+    today,
+    parties: data.parties,
+    nameClients: data.nameClients,
+  })
+}
+
 /**
- * 계산서 도우미 대상 후보: 시작일 이후(포함) 세금계산서 매출 전부 + 그 거래처들.
- * (거래처 발행 방식·상태 판정은 buildTaxInvoiceItems가 한다)
+ * 계산서 도우미 대상 후보: 시작일 이후(포함) 세금계산서 매출 전부 + 그 거래처들
+ * (+ 거래처 없는 매출이 있으면 청구처 사업자 정보·이름 대조용 거래처).
+ * (거래처 발행 방식·받을 곳·상태 판정은 buildTaxInvoiceItems가 한다)
  */
 export async function loadTaxInvoiceData(
   supabase: Db,
   filter: { clientId?: string; from?: string; to?: string; saleIds?: string[] } = {}
-): Promise<{ startDate: string; sales: TaxSale[]; clients: TaxClient[] }> {
+): Promise<TaxInvoiceData> {
   const startDate = await getTaxInvoiceStartDate(supabase)
   const sales: TaxSale[] = []
   const PAGE = 1000
@@ -67,11 +108,16 @@ export async function loadTaxInvoiceData(
     sales.push(...data)
     if (data.length < PAGE) break
   }
-  const clients = await getTaxClients(
-    supabase,
-    sales.map((s) => s.client_id).filter((id): id is string => !!id)
-  )
-  return { startDate, sales, clients }
+  const needsParty = sales.some((s) => !s.client_id)
+  const [clients, parties, nameClients] = await Promise.all([
+    getTaxClients(
+      supabase,
+      sales.map((s) => s.client_id).filter((id): id is string => !!id)
+    ),
+    needsParty ? getInvoiceParties(supabase) : Promise.resolve([]),
+    needsParty ? getNameClients(supabase) : Promise.resolve([]),
+  ])
+  return { startDate, sales, clients, parties, nameClients }
 }
 
 /**

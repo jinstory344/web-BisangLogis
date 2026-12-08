@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { SaleRow } from "@/lib/supabase/database.types"
 
 import {
+  BILLING_NAME_REQUIRED_MESSAGE,
   buildSaleCopyDefaults,
   buildSaleFormData,
   coerceSaleFormData,
@@ -303,5 +304,35 @@ describe("resolveSaleSourceSub", () => {
     expect(resolveSaleSourceSub({ source_major: "카카오톡", source_sub: "" })).toBeNull()
     expect(resolveSaleSourceSub({ source_major: "", source_sub: "스마일" })).toBeNull()
     expect(resolveSaleSourceSub({ source_major: "거래처", source_sub: "스마일" })).toBeNull()
+  })
+})
+
+describe("세금계산서 + 거래처 연결 없음 → 청구처 필수", () => {
+  const values = (overrides: Partial<SaleFormValues>): SaleFormValues => ({
+    ...saleRowToFormValues(baseRow),
+    payment_method: "TAX_INVOICE",
+    ...overrides,
+  })
+  const parse = (v: SaleFormValues) => saleFormSchema.safeParse(coerceSaleFormData(submittedEntries(v)))
+
+  it("카톡 출처·청구처 비어 있음 → 쉬운 오류 (사업자 정보 칸)", () => {
+    const parsed = parse(values({ source_major: "카카오톡", client_id: "", billing_entity_name: " " }))
+    expect(parsed.success).toBe(false)
+    expect(parsed.error?.issues[0]).toMatchObject({
+      path: ["billing_entity_name"],
+      message: BILLING_NAME_REQUIRED_MESSAGE,
+    })
+  })
+
+  it("출처 '거래처'인데 거래처를 안 고름 → 필수", () => {
+    expect(parse(values({ client_id: "", billing_entity_name: "" })).success).toBe(false)
+  })
+
+  it("거래처 연결이 있거나, 청구처가 있거나, 세금계산서가 아니면 통과", () => {
+    expect(parse(values({ billing_entity_name: "" })).success).toBe(true)
+    expect(parse(values({ source_major: "카카오톡", client_id: "", billing_entity_name: "더엠" })).success).toBe(true)
+    expect(
+      parse(values({ payment_method: "TRANSFER", source_major: "카카오톡", client_id: "", billing_entity_name: "" })).success
+    ).toBe(true)
   })
 })

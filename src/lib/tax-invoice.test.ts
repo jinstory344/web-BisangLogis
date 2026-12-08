@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
+import type { TaxInvoiceParty } from "./invoice-party"
 import {
+  buildRecipientLookup,
   buildTaxInvoiceItems,
   itemsForTab,
   monthlyItemName,
@@ -10,14 +12,17 @@ import {
   parseTaxKey,
   perSaleStatus,
   planDailyAlerts,
+  resolveTaxRecipient,
   saleItemName,
   saleTaxBadge,
   saleTaxKey,
   shouldNotifyOnSave,
   taxAlertHtml,
+  taxAlertWarning,
   taxCallbackData,
   taxCopyFields,
   taxItemTitle,
+  taxRecipientNeed,
   type TaxClient,
   type TaxSale,
 } from "./tax-invoice"
@@ -172,10 +177,11 @@ describe("buildTaxInvoiceItems (대상·월 합산 묶기)", () => {
     expect(ihwa.missingFields).toEqual(["ceo_name"])
   })
 
-  it("거래처 없는 매출은 건별 + 거래처 연결 필요", () => {
+  it("거래처 없는 매출은 건별 + 사업자 정보 입력 필요", () => {
     const [item] = buildTaxInvoiceItems([sale({ client_id: null, billing_entity_name: "주주부린물류" })], clients, OPTS)
     expect(item.kind).toBe("SALE")
-    expect(item.missingClient).toBe(true)
+    expect(item.recipient.kind).toBe("NEED_INFO")
+    expect(taxRecipientNeed(item)).toBe("사업자 정보 입력 필요")
     expect(item.partyName).toBe("주주부린물류")
   })
 
@@ -295,5 +301,107 @@ describe("텔레그램 메시지·알림 고르기", () => {
 
     const jan3 = planDailyAlerts(buildTaxInvoiceItems(sales, clients, { startDate: "2026-12-01", today: "2027-01-03" }), "2027-01-03")
     expect(jan3).toEqual([])
+  })
+})
+
+describe("받을 곳 정하기 (청구처 매출)", () => {
+  const P1 = "55555555-5555-4555-8555-555555555555"
+  const party = (overrides: Partial<TaxInvoiceParty> = {}): TaxInvoiceParty => ({
+    id: P1,
+    name: "주식회사 더엠컴퍼니",
+    name_key: "더엠컴퍼니",
+    biz_no: "123-45-67891",
+    ceo_name: "김철수",
+    address: "서울시 중구 1",
+    biz_type: "운수업",
+    biz_item: "주선",
+    contact_email: "m@m.kr",
+    ...overrides,
+  })
+
+  it("거래처 연결이 있으면 거래처 (청구처 이름은 안 봄)", () => {
+    const lookup = buildRecipientLookup([client()], [party({ name: "우영로지스" })])
+    const r = resolveTaxRecipient({ client_id: C1, billing_entity_name: "우영로지스" }, lookup)
+    expect(r.kind).toBe("CLIENT")
+  })
+
+  it("청구처 이름 정규화로 청구처 사업자 정보를 찾는다", () => {
+    const lookup = buildRecipientLookup([], [party()])
+    const r = resolveTaxRecipient({ client_id: null, billing_entity_name: " 더엠 컴퍼니(주) " }, lookup)
+    expect(r.kind).toBe("PARTY")
+    expect(r.info?.name).toBe("주식회사 더엠컴퍼니")
+  })
+
+  it("청구처 정보가 없으면 같은 이름 거래처 (같은 이름이 둘이면 안 맞춤)", () => {
+    const named = [client({ id: C2, name: "㈜ 롤랩" }), client({ id: C3, name: "가나" }), client({ id: C4, name: "가 나" })]
+    const lookup = buildRecipientLookup([], [], named)
+    expect(resolveTaxRecipient({ client_id: null, billing_entity_name: "롤랩" }, lookup)).toMatchObject({
+      kind: "CLIENT_NAME",
+      client: { id: C2 },
+    })
+    expect(resolveTaxRecipient({ client_id: null, billing_entity_name: "가나" }, lookup).kind).toBe("NEED_INFO")
+  })
+
+  it("청구처 사업자 정보가 거래처 이름보다 먼저", () => {
+    const lookup = buildRecipientLookup([], [party({ name: "롤랩" })], [client({ id: C2, name: "롤랩" })])
+    expect(resolveTaxRecipient({ client_id: null, billing_entity_name: "롤랩" }, lookup).kind).toBe("PARTY")
+  })
+
+  it("청구처 이름이 비었거나 (주)뿐이면 청구처 입력 필요", () => {
+    const lookup = buildRecipientLookup([], [party()])
+    expect(resolveTaxRecipient({ client_id: null, billing_entity_name: null }, lookup).kind).toBe("NEED_NAME")
+    expect(resolveTaxRecipient({ client_id: null, billing_entity_name: " (주) " }, lookup).kind).toBe("NEED_NAME")
+  })
+
+  it("거래처가 MONTHLY여도 청구처 이름으로 찾은 거래처 매출은 건별", () => {
+    const items = buildTaxInvoiceItems(
+      [sale({ client_id: null, billing_entity_name: "조은푸드 육대장" })],
+      [],
+      { ...OPTS, nameClients: [client({ id: C2, name: "조은푸드 육대장", invoice_mode: "MONTHLY" })] }
+    )
+    expect(items).toHaveLength(1)
+    expect(items[0].kind).toBe("SALE")
+    expect(items[0].recipient.kind).toBe("CLIENT_NAME")
+    expect(items[0].missingFields).toEqual([])
+  })
+
+  it("청구처 매출 복사값·제목·알림 문구", () => {
+    const [found] = buildTaxInvoiceItems([sale({ client_id: null, billing_entity_name: "더엠컴퍼니" })], [], {
+      ...OPTS,
+      parties: [party({ ceo_name: null })],
+    })
+    const f = Object.fromEntries(taxCopyFields(found).map((x) => [x.key, x]))
+    expect(f.name.copy).toBe("주식회사 더엠컴퍼니")
+    expect(f.biz_no.copy).toBe("1234567891")
+    expect(f.ceo_name.missing).toBe(true)
+    expect(found.partyName).toBe("주식회사 더엠컴퍼니")
+    expect(found.missingFields).toEqual(["ceo_name"])
+    expect(taxAlertWarning(found)).toContain("계산서 화면에서 채워")
+
+    const [noInfo] = buildTaxInvoiceItems([sale({ client_id: null, billing_entity_name: "모르는곳" })], [], OPTS)
+    const g = Object.fromEntries(taxCopyFields(noInfo).map((x) => [x.key, x]))
+    expect(g.name.display).toBe("모르는곳")
+    expect(g.biz_no.missing).toBe(true)
+    expect(taxAlertHtml(noInfo, "new")).toContain("사업자 정보를 계산서 화면에서 붙여 넣어 주세요")
+
+    const [noName] = buildTaxInvoiceItems(
+      [sale({ client_id: null, billing_entity_name: null, source_minor: "김기사" })],
+      [],
+      OPTS
+    )
+    expect(noName.recipient.kind).toBe("NEED_NAME")
+    expect(noName.partyName).toBe("김기사")
+    expect(taxRecipientNeed(noName)).toBe("청구처 입력 필요")
+    expect(taxAlertHtml(noName, "new")).toContain("청구처가 비어 있어요. 계산서 화면에서 넣어 주세요")
+    const h = Object.fromEntries(taxCopyFields(noName).map((x) => [x.key, x]))
+    expect(h.name.display).toBe("")
+    expect(h.name.missing).toBe(true)
+  })
+
+  it("거래처 연결 매출은 예전처럼 (알림 문구 없음)", () => {
+    const [item] = buildTaxInvoiceItems([sale()], [client()], OPTS)
+    expect(item.recipient.kind).toBe("CLIENT")
+    expect(taxRecipientNeed(item)).toBeNull()
+    expect(taxAlertWarning(item)).toBeNull()
   })
 })

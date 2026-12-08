@@ -342,6 +342,23 @@ export type CarServiceHistoryRow = BaseColumns & {
   sort_order: number
 }
 
+/**
+ * 계산서 받을 곳(청구처) 사업자 정보 — 거래처가 아닌 매출(sales.billing_entity_name)용.
+ * name_key = invoice_party_key(name), DB 트리거가 항상 다시 채운다(직접 넣지 말 것).
+ * 살아 있는 행 중 name_key unique. 삭제는 soft_delete('invoice_parties', id).
+ */
+export type InvoicePartyRow = BaseColumns & {
+  name: string
+  name_key: string
+  biz_no: string | null
+  ceo_name: string | null
+  address: string | null
+  biz_type: string | null
+  biz_item: string | null
+  contact_email: string | null
+  memo: string | null
+}
+
 /** 텔레그램 봇 "버튼 배차"의 진행 중 상태(서버 전용, 임시). data 모양은 lib/telegram/dispatch-draft.ts */
 export type TelegramDispatchDraftRow = {
   id: number
@@ -383,6 +400,7 @@ export type Database = {
       audit_logs: TableDef<AuditLogRow>
       settings: TableDef<SettingsRow>
       telegram_dispatch_drafts: TableDef<TelegramDispatchDraftRow>
+      invoice_parties: TableDef<InvoicePartyRow>
     }
     Views: Record<string, never>
     Functions: {
@@ -421,6 +439,13 @@ export type Database = {
        * 매출 세금계산서 발행함 표시(true) / 되돌리기(false). 줄마다 audit_logs UPDATE 기록.
        * 이미 그 상태이거나 삭제된 매출은 건너뛴다. 실제로 바뀐 건수를 돌려준다.
        */
+      /** 청구처·거래처 이름 비교 키(공백 제거 → (주)/㈜/주식회사 제거 → lower). TS 쪽 같은 함수와 일치해야 함 */
+      invoice_party_key: {
+        Args: {
+          p_name: string
+        }
+        Returns: string
+      }
       set_sales_tax_invoice_issued: {
         Args: {
           p_sale_ids: string[]

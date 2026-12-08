@@ -58,7 +58,31 @@ export const saleFormSchema = z.object({
   weight_ton: z.number().min(0).max(9999.99).nullable(),
   /** 담당자 이름 (선택) */
   contact_name: z.string().trim().max(50),
+}).superRefine((values, ctx) => {
+  // 세금계산서인데 거래처 연결이 없으면 계산서 받을 곳(청구처 = 사업자 정보 칸)이 꼭 있어야 한다
+  if (needsBillingEntityName(values) && values.billing_entity_name.trim() === "") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["billing_entity_name"],
+      message: BILLING_NAME_REQUIRED_MESSAGE,
+    })
+  }
 })
+
+export const BILLING_NAME_REQUIRED_MESSAGE = "세금계산서는 계산서 받을 곳(사업자 정보)을 적어 주세요"
+
+/** 세금계산서 + 거래처 연결 없음 → 청구처 이름(billing_entity_name) 필수 */
+export function needsBillingEntityName(
+  values: Pick<SaleFormValuesBase, "payment_method" | "source_major" | "client_id">
+): boolean {
+  return values.payment_method === "TAX_INVOICE" && resolveSaleClientId(values) === null
+}
+
+type SaleFormValuesBase = {
+  payment_method: string
+  source_major: string
+  client_id: string
+}
 
 export type SaleFormValues = z.infer<typeof saleFormSchema>
 

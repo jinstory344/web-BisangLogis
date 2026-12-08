@@ -8,15 +8,15 @@ import { formatMonthDay, getTodayInSeoul, toSeoulDate } from "@/lib/date"
 import { formatKRW } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 import {
-  buildTaxInvoiceItems,
   itemsForTab,
   parseTaxInvoiceTab,
   TAX_INVOICE_TABS,
   taxItemTitle,
+  taxRecipientNeed,
   type TaxInvoiceItem,
   type TaxInvoiceTab,
 } from "@/lib/tax-invoice"
-import { loadTaxInvoiceData } from "@/lib/tax-invoice-data"
+import { loadTaxInvoiceData, taxItemsFromData } from "@/lib/tax-invoice-data"
 import { cn } from "@/lib/utils"
 
 import { PendingToolbar } from "./pending-toolbar"
@@ -46,7 +46,7 @@ export default async function TaxInvoicesPage({
   try {
     const data = await loadTaxInvoiceData(supabase)
     startDate = data.startDate
-    items = buildTaxInvoiceItems(data.sales, data.clients, { startDate, today })
+    items = taxItemsFromData(data, today)
   } catch (error) {
     loadError = error instanceof Error ? error.message : "알 수 없는 오류"
   }
@@ -140,10 +140,8 @@ export default async function TaxInvoicesPage({
                         </span>
                         <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                           {item.kind === "SALE" ? item.itemName : `작성일자 말일 (${md(item.writeDate)})`}
-                          {item.missingClient ? (
-                            <span className="text-destructive"> · 거래처 연결 필요</span>
-                          ) : item.missingFields.length > 0 ? (
-                            <span className="text-destructive"> · 사업자 정보 빈 칸</span>
+                          {taxRecipientNeed(item) ? (
+                            <span className="text-destructive"> · {taxRecipientNeed(item)}</span>
                           ) : null}
                         </span>
                       </span>

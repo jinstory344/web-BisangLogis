@@ -6,7 +6,6 @@ import { getMonthRange, getTodayInSeoul } from "@/lib/date"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { allowedChatIds, callTelegram } from "@/lib/telegram/bot"
 import {
-  buildTaxInvoiceItems,
   MAX_ALERTS_PER_RUN,
   monthlyTaxKey,
   parseTaxCallback,
@@ -18,7 +17,7 @@ import {
   type TaxAlertKind,
   type TaxInvoiceItem,
 } from "@/lib/tax-invoice"
-import { loadTaxInvoiceData } from "@/lib/tax-invoice-data"
+import { loadTaxInvoiceData, taxItemsFromData } from "@/lib/tax-invoice-data"
 
 /**
  * 세금계산서 반자동 발행 도우미의 텔레그램 쪽.
@@ -70,10 +69,7 @@ export async function notifyTaxInvoiceForSale(saleId: string): Promise<void> {
     if (!process.env.TELEGRAM_BOT_TOKEN) return
     const supabase = createAdminClient()
     const data = await loadTaxInvoiceData(supabase, { saleIds: [saleId] })
-    const items = buildTaxInvoiceItems(data.sales, data.clients, {
-      startDate: data.startDate,
-      today: getTodayInSeoul(),
-    })
+    const items = taxItemsFromData(data, getTodayInSeoul())
     const item = items.find((i) => i.key === saleTaxKey(saleId))
     if (!shouldNotifyOnSave(item)) return
     if (await sendAlert(item!, "new")) {
@@ -92,7 +88,7 @@ export async function runDailyTaxReminders(): Promise<{ sent: number; planned: n
   const supabase = createAdminClient()
   const today = getTodayInSeoul()
   const data = await loadTaxInvoiceData(supabase)
-  const items = buildTaxInvoiceItems(data.sales, data.clients, { startDate: data.startDate, today })
+  const items = taxItemsFromData(data, today)
   const plan = planDailyAlerts(items, today)
 
   let sent = 0
@@ -130,12 +126,12 @@ async function loadItem(target: NonNullable<ReturnType<typeof parseTaxCallback>>
   const today = getTodayInSeoul()
   if (target.kind === "SALE") {
     const data = await loadTaxInvoiceData(supabase, { saleIds: [target.saleId] })
-    const items = buildTaxInvoiceItems(data.sales, data.clients, { startDate: data.startDate, today })
+    const items = taxItemsFromData(data, today)
     return items.find((i) => i.key === saleTaxKey(target.saleId)) ?? null
   }
   const { from, to } = getMonthRange(`${target.month}-01`)
   const data = await loadTaxInvoiceData(supabase, { clientId: target.clientId, from, to })
-  const items = buildTaxInvoiceItems(data.sales, data.clients, { startDate: data.startDate, today })
+  const items = taxItemsFromData(data, today)
   return items.find((i) => i.key === monthlyTaxKey(target.clientId, target.month)) ?? null
 }
 

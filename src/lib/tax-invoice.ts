@@ -5,12 +5,14 @@
  * - 대상: 지불방법이 세금계산서이고, 시작일 이후(포함)이고, 거래처 발행 방식이 "발행 안 함"이 아닌 매출
  * - 건별(PER_SALE): 매출 한 건 = 계산서 한 장. 작성일자 = 매출일
  * - 월 합산(MONTHLY): (거래처, 연월) 묶음 = 계산서 한 장. 작성일자 = 그달 말일
- * - 거래처가 연결 안 된 매출은 건별로 보고 "거래처 연결 필요"로 표시한다
+ * - 거래처가 연결 안 된 매출(청구처 이름만)은 항상 건별. 받을 곳은 resolveTaxRecipient로 정한다
+ *   (청구처 사업자 정보 → 같은 이름 거래처 → "사업자 정보 입력 필요" / 이름이 비면 "청구처 입력 필요")
  * 금액은 매출에 저장된 공급가액·세액·합계를 그대로 쓴다(PRD 4.3, 다시 계산하지 않는다).
  */
 import { formatBizNo, normalizeBizNo } from "@/lib/biz-no"
 import { getTaxInfoStatus, TAX_INFO_REQUIRED_FIELDS, type TaxInfoField } from "@/lib/client-tax-info"
 import { addDaysToDate, getMonthRange } from "@/lib/date"
+import { invoicePartyKey, type TaxInvoiceParty, type TaxPartyInfo } from "@/lib/invoice-party"
 import type { ClientInvoiceMode, ClientRow, SaleRow } from "@/lib/supabase/database.types"
 
 /** 계산서 도우미 시작일 기본값 (settings 표에 값이 없을 때) */
@@ -61,6 +63,113 @@ export type TaxClient = Pick<
   "id" | "name" | "biz_no" | "ceo_name" | "address" | "biz_type" | "biz_item" | "contact_email" | "invoice_mode"
 >
 
+/**
+ * 계산서 받을 곳(발행 상대):
+ * - CLIENT: 매출에 연결된 거래처
+ * - PARTY: 청구처 이름으로 찾은 청구처 사업자 정보(invoice_parties)
+ * - CLIENT_NAME: 청구처 이름이 거래처 이름과 같아서 그 거래처 정보를 씀
+ * - NEED_INFO: 청구처 이름은 있는데 사업자 정보가 없음 → 계산서 화면에서 붙여 넣기
+ * - NEED_NAME: 청구처 이름부터 비어 있음
+ */
+export type TaxRecipient =
+  | { kind: "CLIENT"; info: TaxPartyInfo; client: TaxClient }
+  | { kind: "PARTY"; info: TaxPartyInfo; party: TaxInvoiceParty; billingName: string }
+  | { kind: "CLIENT_NAME"; info: TaxPartyInfo; client: TaxClient; billingName: string }
+  | { kind: "NEED_INFO"; info: null; billingName: string }
+  | { kind: "NEED_NAME"; info: null }
+
+export type TaxRecipientLookup = {
+  clientById: Map<string, TaxClient>
+  partyByKey: Map<string, TaxInvoiceParty>
+  /** 정규화 이름 → 거래처 (같은 이름이 둘 이상이면 넣지 않는다) */
+  clientByKey: Map<string, TaxClient>
+}
+
+/**
+ * @param clients 매출에 연결된 거래처들(지운 거래처 포함 가능)
+ * @param parties 살아 있는 청구처 사업자 정보
+ * @param nameClients 이름 대조용 살아 있는 거래처들
+ */
+export function buildRecipientLookup(
+  clients: TaxClient[],
+  parties: TaxInvoiceParty[] = [],
+  nameClients: TaxClient[] = []
+): TaxRecipientLookup {
+  const partyByKey = new Map<string, TaxInvoiceParty>()
+  for (const party of parties) {
+    const key = invoicePartyKey(party.name)
+    if (key && !partyByKey.has(key)) partyByKey.set(key, party)
+  }
+  const clientByKey = new Map<string, TaxClient>()
+  const duplicated = new Set<string>()
+  for (const client of nameClients) {
+    const key = invoicePartyKey(client.name)
+    if (!key || duplicated.has(key)) continue
+    const existing = clientByKey.get(key)
+    if (existing && existing.id !== client.id) {
+      clientByKey.delete(key)
+      duplicated.add(key)
+      continue
+    }
+    clientByKey.set(key, client)
+  }
+  return { clientById: new Map(clients.map((c) => [c.id, c])), partyByKey, clientByKey }
+}
+
+function clientInfo(client: TaxClient): TaxPartyInfo {
+  return {
+    name: client.name,
+    biz_no: client.biz_no,
+    ceo_name: client.ceo_name,
+    address: client.address,
+    biz_type: client.biz_type,
+    biz_item: client.biz_item,
+    contact_email: client.contact_email,
+  }
+}
+
+/** 받을 곳 정하기: 거래처 → 청구처 사업자 정보 → 같은 이름 거래처 → 입력 필요 */
+export function resolveTaxRecipient(
+  sale: Pick<TaxSale, "client_id" | "billing_entity_name">,
+  lookup: TaxRecipientLookup
+): TaxRecipient {
+  const linked = sale.client_id ? lookup.clientById.get(sale.client_id) : undefined
+  if (linked) return { kind: "CLIENT", info: clientInfo(linked), client: linked }
+
+  const billingName = sale.billing_entity_name?.trim() ?? ""
+  const key = invoicePartyKey(billingName)
+  if (!key) return { kind: "NEED_NAME", info: null }
+
+  const party = lookup.partyByKey.get(key)
+  if (party) {
+    return {
+      kind: "PARTY",
+      info: {
+        name: party.name,
+        biz_no: party.biz_no,
+        ceo_name: party.ceo_name,
+        address: party.address,
+        biz_type: party.biz_type,
+        biz_item: party.biz_item,
+        contact_email: party.contact_email,
+      },
+      party,
+      billingName,
+    }
+  }
+  const byName = lookup.clientByKey.get(key)
+  if (byName) return { kind: "CLIENT_NAME", info: clientInfo(byName), client: byName, billingName }
+  return { kind: "NEED_INFO", info: null, billingName }
+}
+
+/** 받을 곳이 모자란 이유 한 마디 (목록·알림용). 다 있으면 null */
+export function taxRecipientNeed(item: Pick<TaxInvoiceItem, "recipient" | "missingFields">): string | null {
+  if (item.recipient.kind === "NEED_NAME") return "청구처 입력 필요"
+  if (item.recipient.kind === "NEED_INFO") return "사업자 정보 입력 필요"
+  if (item.missingFields.length > 0) return "사업자 정보 빈 칸"
+  return null
+}
+
 /** 계산서 한 장 (건별이면 매출 1건, 월 합산이면 묶음) */
 export type TaxInvoiceItem = {
   /** 화면 주소·묶기에 쓰는 열쇠: "s-<매출id>" / "m-<거래처id>-<YYYY-MM>" */
@@ -69,8 +178,11 @@ export type TaxInvoiceItem = {
   status: TaxInvoiceStatus
   sales: TaxSale[]
   saleIds: string[]
+  /** 매출에 연결된 거래처 (월 합산 묶음·버튼 열쇠용). 청구처 매출은 null */
   client: TaxClient | null
-  /** 받는 곳 이름 (거래처 이름, 없으면 매출의 사업자 정보·오더자 이름) */
+  /** 계산서 받을 곳과 그 사업자 정보 */
+  recipient: TaxRecipient
+  /** 받는 곳 이름 (거래처·청구처 이름, 청구처가 비면 오더자 이름) */
   partyName: string
   /** 작성일자 (건별 = 매출일, 월 합산 = 그달 말일) */
   writeDate: string
@@ -82,8 +194,7 @@ export type TaxInvoiceItem = {
   totalAmount: number
   /** 발행함 표시 시각(묶음이면 가장 늦은 시각). 발행 전이면 null */
   issuedAt: string | null
-  /** 손택스에 넣을 값이 모자람: 거래처 없음 또는 필수 사업자 정보 빈 칸 */
-  missingClient: boolean
+  /** 손택스에 넣을 필수 사업자 정보 중 빈 칸 (받을 곳 정보가 아예 없으면 전부) */
   missingFields: TaxInfoField[]
 }
 
@@ -158,19 +269,18 @@ export function monthlyItemName(month: string, count: number): string {
   return `운송료(${Number(month.slice(5, 7))}월 ${count}건)`
 }
 
-function missingOf(client: TaxClient | null): { missingClient: boolean; missingFields: TaxInfoField[] } {
-  if (!client) return { missingClient: true, missingFields: [...TAX_INFO_REQUIRED_FIELDS] }
-  if (getTaxInfoStatus(client).level === "complete") return { missingClient: false, missingFields: [] }
-  return {
-    missingClient: false,
-    missingFields: TAX_INFO_REQUIRED_FIELDS.filter((field) => (client[field]?.trim() ?? "") === ""),
-  }
+function missingOf(info: TaxPartyInfo | null): TaxInfoField[] {
+  if (!info) return [...TAX_INFO_REQUIRED_FIELDS]
+  if (getTaxInfoStatus(info).level === "complete") return []
+  return TAX_INFO_REQUIRED_FIELDS.filter((field) => (info[field]?.trim() ?? "") === "")
 }
 
-const NO_PARTY_NAME = "거래처 없음"
+const NO_PARTY_NAME = "청구처 없음"
 
-function partyNameOf(sale: Pick<TaxSale, "billing_entity_name" | "source_minor">, client: TaxClient | null): string {
-  return client?.name || sale.billing_entity_name?.trim() || sale.source_minor?.trim() || NO_PARTY_NAME
+function partyNameOf(sale: Pick<TaxSale, "source_minor">, recipient: TaxRecipient): string {
+  if (recipient.info) return recipient.info.name
+  if (recipient.kind === "NEED_INFO") return recipient.billingName
+  return sale.source_minor?.trim() || NO_PARTY_NAME
 }
 
 function latest(values: (string | null)[]): string | null {
@@ -184,9 +294,10 @@ function latest(values: (string | null)[]): string | null {
 export function buildTaxInvoiceItems(
   sales: TaxSale[],
   clients: TaxClient[],
-  options: { startDate: string; today: string }
+  options: { startDate: string; today: string; parties?: TaxInvoiceParty[]; nameClients?: TaxClient[] }
 ): TaxInvoiceItem[] {
-  const clientById = new Map(clients.map((c) => [c.id, c]))
+  const lookup = buildRecipientLookup(clients, options.parties, options.nameClients)
+  const clientById = lookup.clientById
   const items: TaxInvoiceItem[] = []
   const groups = new Map<string, { client: TaxClient; month: string; sales: TaxSale[] }>()
 
@@ -204,6 +315,7 @@ export function buildTaxInvoiceItems(
       continue
     }
 
+    const recipient = resolveTaxRecipient(sale, lookup)
     items.push({
       key: saleTaxKey(sale.id),
       kind: "SALE",
@@ -211,7 +323,8 @@ export function buildTaxInvoiceItems(
       sales: [sale],
       saleIds: [sale.id],
       client,
-      partyName: partyNameOf(sale, client),
+      recipient,
+      partyName: partyNameOf(sale, recipient),
       writeDate: sale.sale_date,
       month: null,
       itemName: saleItemName(sale),
@@ -219,7 +332,7 @@ export function buildTaxInvoiceItems(
       vatAmount: sale.vat_amount,
       totalAmount: sale.total_amount,
       issuedAt: sale.tax_invoice_issued_at,
-      ...missingOf(client),
+      missingFields: missingOf(recipient.info),
     })
   }
 
@@ -233,6 +346,7 @@ export function buildTaxInvoiceItems(
       sales: sorted,
       saleIds: sorted.map((s) => s.id),
       client: group.client,
+      recipient: { kind: "CLIENT", info: clientInfo(group.client), client: group.client },
       partyName: group.client.name,
       writeDate: getMonthRange(`${group.month}-01`).to,
       month: group.month,
@@ -241,7 +355,7 @@ export function buildTaxInvoiceItems(
       vatAmount: sorted.reduce((sum, s) => sum + s.vat_amount, 0),
       totalAmount: sorted.reduce((sum, s) => sum + s.total_amount, 0),
       issuedAt: status === "ISSUED" ? latest(sorted.map((s) => s.tax_invoice_issued_at)) : null,
-      ...missingOf(group.client),
+      missingFields: missingOf(clientInfo(group.client)),
     })
   }
 
@@ -312,7 +426,7 @@ const digits = (value: string) => value.replace(/\D/g, "")
 
 /** 상세 화면의 [복사] 항목: 사업자번호·상호·대표자·주소·업태·종목·이메일·작성일자·품목·공급가액·부가세·합계 */
 export function taxCopyFields(item: TaxInvoiceItem): TaxCopyField[] {
-  const c = item.client
+  const c = item.recipient.info
   const text = (key: string, label: string, value: string | null | undefined, required: boolean): TaxCopyField => {
     const v = value?.trim() ?? ""
     return { key, label, display: v, copy: v, missing: required && v === "" }
@@ -333,8 +447,8 @@ export function taxCopyFields(item: TaxInvoiceItem): TaxCopyField[] {
       copy: bizNo,
       missing: bizNo === "",
     },
-    // 거래처가 없으면 매출에 적힌 이름이라도 보여 준다(맞는지 확인 필요)
-    text("name", "상호", c?.name ?? (item.partyName === NO_PARTY_NAME ? "" : item.partyName), true),
+    // 사업자 정보가 없으면 매출에 적힌 청구처 이름이라도 보여 준다(맞는지 확인 필요)
+    text("name", "상호", c?.name ?? (item.recipient.kind === "NEED_INFO" ? item.recipient.billingName : ""), true),
     text("ceo_name", "대표자", c?.ceo_name, true),
     text("address", "주소", c?.address, true),
     text("biz_type", "업태", c?.biz_type, true),
@@ -353,6 +467,20 @@ export function taxCopyFields(item: TaxInvoiceItem): TaxCopyField[] {
 /** 텔레그램 HTML 모드에서 글자 그대로 보이게 */
 export function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+/** 알림 메시지의 ⚠️ 한 줄 (받을 곳 정보가 모자랄 때) */
+export function taxAlertWarning(item: Pick<TaxInvoiceItem, "recipient" | "missingFields">): string | null {
+  switch (item.recipient.kind) {
+    case "NEED_NAME":
+      return "⚠️ 청구처가 비어 있어요. 계산서 화면에서 넣어 주세요"
+    case "NEED_INFO":
+      return "⚠️ 사업자 정보가 없어요. 사업자 정보를 계산서 화면에서 붙여 넣어 주세요"
+    case "PARTY":
+      return item.missingFields.length > 0 ? "⚠️ 사업자 정보 빈 칸 있음 — 계산서 화면에서 채워 주세요" : null
+    default:
+      return item.missingFields.length > 0 ? "⚠️ 사업자 정보 빈 칸 있음 — 앱에서 거래처를 채워 주세요" : null
+  }
 }
 
 export type TaxAlertKind = "new" | "late" | "monthly" | "deadline"
@@ -377,11 +505,7 @@ export function taxAlertHtml(item: TaxInvoiceItem, kind: TaxAlertKind, issued = 
   const lines = [
     issued ? "✅ 발행함" : ALERT_HEADERS[kind],
     `<b>${escapeHtml(taxItemTitle(item))}</b>`,
-    item.missingClient
-      ? "⚠️ 거래처 연결 필요 — 앱에서 매출에 거래처를 골라 주세요"
-      : item.missingFields.length > 0
-        ? "⚠️ 사업자 정보 빈 칸 있음 — 앱에서 거래처를 채워 주세요"
-        : null,
+    taxAlertWarning(item),
     `사업자번호 ${code("biz_no")}`,
     `상호 ${code("name")}`,
     `작성일자 ${code("write_date")}`,

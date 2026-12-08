@@ -129,6 +129,9 @@ function saleSummary(sale: ParsedSale, vat: number, duplicate: boolean): string 
       : null,
     sale.memo ? `비고: ${sale.memo}` : null,
     duplicate ? "⚠️ 같은 날·같은 구간·같은 금액 매출이 이미 있어요. 실수면 [취소]를 눌러 주세요." : null,
+    sale.payment_method === "TAX_INVOICE" && !sale.client_id && !sale.billing_entity_name?.trim()
+      ? "⚠️ 청구처가 비어 있어요. 계산서 화면에서 넣어 주세요."
+      : null,
   ]
     .filter((line) => line !== null)
     .join("\n")

@@ -53,6 +53,7 @@ import { nextBillingEntityName, type SaleClientChoice } from "@/lib/sale-clients
 import { cn } from "@/lib/utils"
 import {
   buildSaleFormData,
+  needsBillingEntityName,
   saleFormSchema,
   type SaleFormValues,
 } from "@/lib/validations/sales"
@@ -167,6 +168,13 @@ export function SalesForm({
   const destination = form.watch("destination")
   const recentContacts = useRecentSaleContacts(sourceMajor, sourceMinor)
   const billingShownAbove = isBillingShownAbove(sourceMajor)
+  // 세금계산서 + 거래처 연결 없음 → 계산서 받을 곳(사업자 정보 칸) 필수
+  const billingRequired = needsBillingEntityName({
+    payment_method: form.watch("payment_method"),
+    source_major: sourceMajor,
+    client_id: clientId,
+  })
+  const billingError = form.formState.errors.billing_entity_name?.message
 
   function handleSourceMajorChange(next: string) {
     const previous = form.getValues("source_major")
@@ -256,10 +264,15 @@ export function SalesForm({
   // 계산서정보 칸은 한 번에 한 곳에만 그린다: 거래처 외 출처면 연락처 아래, 아니면 더보기 안.
   const billingField = (
     <FormItem>
-      <FormLabel>사업자 정보</FormLabel>
+      <FormLabel>사업자 정보{billingRequired ? " *" : ""}</FormLabel>
       <FreeTextCombobox
         value={form.watch("billing_entity_name")}
-        onChange={(v) => form.setValue("billing_entity_name", v)}
+        onChange={(v) =>
+          form.setValue("billing_entity_name", v, {
+            // 오류가 떠 있을 때만 바로 다시 확인한다 (적는 중에 빨간 글씨가 깜빡이지 않게)
+            shouldValidate: Boolean(form.formState.errors.billing_entity_name),
+          })
+        }
         fetchSuggestions={searchBillingEntityNameSuggestionsAction}
         placeholder={
           billingShownAbove
@@ -267,6 +280,9 @@ export function SalesForm({
             : "사업자 정보 (직접 입력 가능)"
         }
       />
+      {billingError ? (
+        <p className="text-sm text-destructive">{billingError}</p>
+      ) : null}
     </FormItem>
   )
   const moreSummary = [
@@ -279,7 +295,13 @@ export function SalesForm({
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} {...touchFormProps}>
+      <form
+        onSubmit={form.handleSubmit(onSubmit, (errors) => {
+          // 사업자 정보 칸이 접힌 "＋" 안에 있으면 펼쳐서 오류가 보이게
+          if (errors.billing_entity_name) setIsMoreOpen(true)
+        })}
+        {...touchFormProps}
+      >
         {/* 금액 먼저 (가계부 앱 방식). 모바일은 계산기 키패드, 데스크톱은 공급가액·세액·합계 세 칸. */}
         <div className="grid gap-4 md:grid-cols-3">
           <FormField
