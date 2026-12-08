@@ -22,6 +22,7 @@ import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/
 import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
 import { parseDispatchLines } from "@/lib/telegram/parse-dispatch"
 import { saveDispatch, sendMemoBody } from "@/lib/telegram/save-dispatch"
+import { shortcutGuide, smsForwardToken } from "@/lib/telegram/sms-forward"
 import { handleTaxCallback, notifyTaxInvoiceForSale } from "@/lib/telegram/tax-invoice"
 import { parseExpenseLines } from "@/lib/telegram/parse-expense"
 import { detectKind, normalizeLeadingDate, parseSaleLines, type ParsedSale } from "@/lib/telegram/parse-sale"
@@ -33,9 +34,10 @@ const HELP = [
   "",
   "🚚 기사 문자를 그대로 붙여넣으면 버튼 배차:",
   "이름 · 차량번호 · 연락처 (경로·운임은 있으면 같이)",
-  "→ 거래처 → 경로(병원은 골라 담기) → 날짜 버튼을 누르면 등록",
-  "· 기사 문자의 운임 = 기사 운임, 수수료 있는 거래처는 지난 수수료를 더해 청구 운임으로",
+  "→ 거래처 → 상차지 → 하차지(병원은 골라 담기) → 운임(숫자만: 26 = 26만) → 날짜를 누르면 등록",
+  "· 기사 운임에 수수료 있는 거래처는 지난 수수료를 더해 청구 운임으로",
   "· 등록되면 거래처에 보낼 글과 기사에게 보낼 글(배차메모)이 바로 와요",
+  "· 📱 '단축어'라고 보내면 기사 문자를 자동으로 넘기는 아이폰 설정을 알려 줘요",
   "",
   "🎤 말로 한 줄에 넣어도 돼요 (키보드 마이크):",
   "매출 평택에서 이천까지 15만 원 현금",
@@ -439,6 +441,11 @@ export async function POST(request: Request) {
     }
 
     let lines = (update.message?.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
+    // "단축어" → 아이폰 단축어로 기사 문자를 자동으로 넘기는 설정 안내(주소·열쇠)
+    if (lines.length === 1 && lines[0].replace(/\s/g, "") === "단축어" && token) {
+      await sendText(chatId, shortcutGuide(smsForwardToken(token)))
+      return NextResponse.json({ ok: true })
+    }
     let kind = lines.length > 0 ? detectKind(lines[0]) : null
     // 말로 한 줄에 다 넣은 메시지("매출 평택에서 이천까지 15만 원"): 첫 단어가 종류
     if (kind === null && lines.length === 1) {
