@@ -8,7 +8,9 @@ import {
   hospitalMode,
   joinHospitals,
   originDestinations,
+  parseTypedAmount,
   rankClients,
+  routeDriverAmounts,
   splitHospitals,
   type HistoryRow,
 } from "@/lib/telegram/dispatch-suggest"
@@ -97,6 +99,22 @@ describe("버튼 후보", () => {
     expect(dests).toHaveLength(1)
     expect(dests[0]).toMatchObject({ destination: "에스엔씨메이드", freight: 200000, count: 2 })
     expect(originDestinations(history, "ato", "부산서구")[0].destination).toBe("인천쿠팡17센터")
+  })
+
+  it("운임 후보: 같은 경로의 지난 기사 운임(청구 − 수수료)", () => {
+    expect(routeDriverAmounts(history, "jo", "인천남동 조은푸드", "동탄CJ 2센터")).toEqual([260000])
+    expect(routeDriverAmounts(history, "ato", "부산3곳", "에스엔씨메이드")).toEqual([200000, 220000])
+  })
+
+  it("운임 숫자만 입력", () => {
+    expect(parseTypedAmount("26")).toBe(260000)
+    expect(parseTypedAmount("26.5")).toBe(265000)
+    expect(parseTypedAmount("26만")).toBe(260000)
+    expect(parseTypedAmount("260000")).toBe(260000)
+    expect(parseTypedAmount("260,000원")).toBe(260000)
+    expect(parseTypedAmount("운임 26")).toBe(260000)
+    expect(parseTypedAmount("평택")).toBeNull()
+    expect(parseTypedAmount("0")).toBeNull()
   })
 
   it("경로로 거래처 찾기 (띄어쓰기 무시)", () => {

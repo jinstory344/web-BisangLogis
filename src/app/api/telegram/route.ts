@@ -367,6 +367,15 @@ async function handleCancel(query: NonNullable<TelegramUpdate["callback_query"]>
   }
 }
 
+/**
+ * 깨우기: /api/ping이 2분마다 부른다. 이 함수(봇)를 깨워 두고 텔레그램 연결도 열어 둬서 버튼이 빨리 반응하게.
+ * 아무 데이터도 돌려주지 않는다.
+ */
+export async function GET() {
+  if (process.env.TELEGRAM_BOT_TOKEN) await callTelegram("getMe", {}).catch(() => null)
+  return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } })
+}
+
 /** 텔레그램 봇 웹훅: 허락된 대화방의 메시지로 매출·지출·배차를 등록하고 [취소] 버튼을 처리한다. */
 export async function POST(request: Request) {
   const token = process.env.TELEGRAM_BOT_TOKEN
@@ -396,7 +405,13 @@ export async function POST(request: Request) {
         await sendMemoBody(chatId, data.slice(3))
         await callTelegram("answerCallbackQuery", { callback_query_id: query.id })
       } else if (data.startsWith("d")) {
-        await handleDraftCallback(chatId, query)
+        // 버튼 배차: 버튼의 빙글빙글은 받자마자 멈추고, 화면 고치기는 웹훅 응답에 실어 보낸다(텔레그램 왕복 한 번 절약)
+        const started = Date.now()
+        const answered = callTelegram("answerCallbackQuery", { callback_query_id: query.id })
+        const reply = await handleDraftCallback(chatId, query)
+        await answered
+        console.log(`telegram button ${data.split(":")[0]} ${Date.now() - started}ms`)
+        if (reply) return NextResponse.json(reply)
       } else {
         await handleCancel(query)
       }

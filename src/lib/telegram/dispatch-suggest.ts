@@ -90,18 +90,51 @@ export function clientOrigins(history: HistoryRow[], clientId: string, limit = 1
 }
 
 /** 그 거래처·그 상차지로 간 하차지 후보(지난 운임·수수료 포함) */
-export function originDestinations(
-  history: HistoryRow[],
-  clientId: string,
-  origin: string,
-  limit = 24
-): RouteOption[] {
+export function originDestinations(history: HistoryRow[], clientId: string, origin: string, limit = 24): RouteOption[] {
   const k = key(origin)
   return clientRoutes(
     history.filter((r) => key(r.origin) === k),
     clientId,
     limit
   )
+}
+
+/** 같은 거래처·같은 경로의 지난 기사 운임(청구 운임 − 수수료), 최근 것부터 겹치지 않게 */
+export function routeDriverAmounts(
+  history: HistoryRow[],
+  clientId: string,
+  origin: string,
+  destination: string,
+  limit = 4
+): number[] {
+  const k = routeKey(origin, destination)
+  const out: number[] = []
+  for (const row of history) {
+    if (row.client_id !== clientId || row.freight_amount === null) continue
+    if (routeKey(row.origin, row.destination) !== k) continue
+    const amount = row.freight_amount - row.fee_amount
+    if (amount > 0 && !out.includes(amount)) out.push(amount)
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+/** 운임 입력: "26" → 26만, "26.5" → 26만5천, "260000"·"26만" → 그대로 */
+export function parseTypedAmount(text: string): number | null {
+  const t = text
+    .replace(/\s/g, "")
+    .replace(/^(?:기사)?운임/, "")
+    .replace(/원$/, "")
+  const bare = t.match(/^(\d+(?:\.\d+)?)$/)
+  if (bare) {
+    const n = Number(bare[1])
+    if (n <= 0) return null
+    return n < 1000 ? Math.round(n * 10_000) : Number.isInteger(n) ? n : null
+  }
+  const m = t.match(/^(\d[\d,]*(?:\.\d+)?)(만|천)$/)
+  if (m) return Math.round(Number(m[1].replace(/,/g, "")) * (m[2] === "만" ? 10_000 : 1_000))
+  const comma = t.match(/^\d{1,3}(?:,\d{3})+$/)
+  return comma ? Number(t.replace(/,/g, "")) : null
 }
 
 /** 경로가 정확히 같은 지난 배차의 거래처가 한 곳뿐이면 그 거래처 */
