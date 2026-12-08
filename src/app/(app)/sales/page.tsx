@@ -22,6 +22,7 @@ import {
   type ListView,
 } from "@/lib/period-view"
 import { createClient } from "@/lib/supabase/server"
+import { getSaleTaxBadges } from "@/lib/tax-invoice-data"
 import type { PaymentMethod, PaymentStatus, SaleRow } from "@/lib/supabase/database.types"
 
 import { pickStatusTotals, summarizeByPaymentStatus } from "@/lib/sales-list"
@@ -156,6 +157,9 @@ async function SalesBody({ params }: { params: SalesSearchParams }) {
     getSaleSources(),
   ])
 
+  // 세금계산서 매출 줄의 작은 표시(계산서 대기·예정·발행함). 못 읽으면 표시만 빠진다.
+  const taxBadges = await getSaleTaxBadges(supabase, (data ?? []) as SaleRow[])
+
   const statusSummary = summarizeByPaymentStatus(summaryRows ?? [])
   const summary = pickStatusTotals(statusSummary, paymentStatus)
 
@@ -198,6 +202,7 @@ async function SalesBody({ params }: { params: SalesSearchParams }) {
             <SalesList
               key={`${from}-${to}-${sourceMajor}-${sourceSub}-${paymentStatus}-${paymentMethod}-${page}`}
               sales={(data ?? []) as SaleRow[]}
+              taxBadges={taxBadges}
               summary={summary}
               page={page}
               totalPages={totalPages}
@@ -276,6 +281,7 @@ async function SalesPeriodBody({
     )
   }
   const { rows, full } = loaded
+  const taxBadges = full ? await getSaleTaxBadges(supabase, full) : {}
 
   const byStatus = (row: { payment_status: PaymentStatus }) =>
     !paymentStatus || row.payment_status === paymentStatus
@@ -316,7 +322,7 @@ async function SalesPeriodBody({
             : []),
         ]}
         renderCalendar={(cells) => (
-          <SalesCalendar anchor={anchor} today={today} cells={cells} sales={shownFull} />
+          <SalesCalendar anchor={anchor} today={today} cells={cells} sales={shownFull} taxBadges={taxBadges} />
         )}
         rowView={({ count, sums }) => ({
           countText: `${count}건`,

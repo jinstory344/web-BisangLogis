@@ -1,4 +1,4 @@
-import { ChevronRight, FileSpreadsheet, Trash2, UserRound } from "lucide-react"
+import { ChevronRight, FileSpreadsheet, Receipt, Trash2, UserRound } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import type { ReactNode } from "react"
@@ -58,6 +58,17 @@ export default async function SettingsPage() {
               <p className="truncate text-[15px]">{email ?? "개발 모드 (로그인 없음)"}</p>
             </div>
           </div>
+        </Section>
+
+        <Section title="계산서">
+          <Link
+            href="/tax-invoices"
+            className="flex h-12 items-center gap-3 border-b px-4 text-[15px] last:border-b-0 active:bg-muted"
+          >
+            <Receipt className="size-5" />
+            <span className="flex-1">계산서 (손택스 발행 도우미)</span>
+            <ChevronRight className="size-4 text-muted-foreground" />
+          </Link>
         </Section>
 
         <Section title="관리">

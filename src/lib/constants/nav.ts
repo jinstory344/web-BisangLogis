@@ -40,7 +40,7 @@ export const secondaryNavItems: NavItem[] = [
   { label: "지출 목록", href: "/expenses", icon: Wallet },
   { label: "통계", href: "/stats", icon: BarChart3 },
   { label: "차계부", href: "/car-ledger", icon: Gauge },
-  { label: "계산서", href: "/tax-invoices", icon: Receipt, soon: true },
+  { label: "계산서", href: "/tax-invoices", icon: Receipt },
   { label: "설정", href: "/settings", icon: Settings },
 ]
 
@@ -59,6 +59,7 @@ export const sidebarNavGroups: NavItem[][] = [
     { label: "지출", href: "/expenses", icon: Wallet },
     { label: "통계", href: "/stats", icon: BarChart3 },
     { label: "차계부", href: "/car-ledger", icon: Gauge },
+    { label: "계산서", href: "/tax-invoices", icon: Receipt },
   ],
   [
     { label: "배차", href: "/dispatches", icon: Route },

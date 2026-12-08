@@ -22,6 +22,7 @@ import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/
 import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
 import { parseDispatchLines } from "@/lib/telegram/parse-dispatch"
 import { saveDispatch, sendMemoBody } from "@/lib/telegram/save-dispatch"
+import { handleTaxCallback, notifyTaxInvoiceForSale } from "@/lib/telegram/tax-invoice"
 import { parseExpenseLines } from "@/lib/telegram/parse-expense"
 import { detectKind, normalizeLeadingDate, parseSaleLines, type ParsedSale } from "@/lib/telegram/parse-sale"
 
@@ -211,6 +212,8 @@ async function handleSale(chatId: number, lines: string[]) {
   // 세액 계산은 create_sale과 같은 규칙(반올림 10%)
   const vat = isVatExempt ? 0 : Math.floor((sale.supply_amount + 5) / 10)
   await sendText(chatId, saleSummary(sale, vat, (count ?? 0) > 0), cancelButton("sales", id))
+  // 세금계산서 발행할 것이면 알림(실패해도 등록은 그대로)
+  await notifyTaxInvoiceForSale(id)
 }
 
 async function handleExpense(chatId: number, lines: string[]) {
@@ -404,6 +407,8 @@ export async function POST(request: Request) {
       if (data.startsWith("dm:")) {
         await sendMemoBody(chatId, data.slice(3))
         await callTelegram("answerCallbackQuery", { callback_query_id: query.id })
+      } else if (data.startsWith("tax:")) {
+        await handleTaxCallback(query)
       } else if (data.startsWith("d")) {
         // 버튼 배차: 버튼의 빙글빙글은 받자마자 멈추고, 화면 고치기는 웹훅 응답에 실어 보낸다(텔레그램 왕복 한 번 절약)
         const started = Date.now()

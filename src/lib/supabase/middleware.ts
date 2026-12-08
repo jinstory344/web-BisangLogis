@@ -3,7 +3,8 @@ import { NextResponse, type NextRequest } from "next/server"
 
 // /api/backup·/api/telegram은 로그인 쿠키 대신 자체 비밀 토큰으로 지킨다(구글 시트·텔레그램이 부른다).
 // /api/ping은 데이터를 돌려주지 않는 깨우기용이라 열어 둔다(DB 예약 작업이 부른다).
-const PUBLIC_PATHS = ["/login", "/api/backup", "/api/telegram", "/api/ping"]
+// /api/tax-invoice-reminder도 /api/backup과 같은 BACKUP_TOKEN으로 지킨다(DB 예약 작업이 부른다).
+const PUBLIC_PATHS = ["/login", "/api/backup", "/api/telegram", "/api/ping", "/api/tax-invoice-reminder"]
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PATHS.some(

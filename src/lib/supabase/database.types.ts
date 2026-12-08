@@ -38,6 +38,13 @@ type BaseColumns = {
 /** 거래처 구분: MINE = 내 거래처, OTHER = 타 거래처 (보기 편하게 걸러 주는 표시) */
 export type ClientCategory = "MINE" | "OTHER"
 
+/**
+ * 거래처 세금계산서 발행 방식(반자동 발행 도우미).
+ * PER_SALE = 건별(기본), MONTHLY = 월 합산(그달 말일자), NONE = 발행 안 함.
+ * (옛 tax_invoices 표의 TaxInvoiceMode와는 다른 것)
+ */
+export type ClientInvoiceMode = "PER_SALE" | "MONTHLY" | "NONE"
+
 export type ClientRow = BaseColumns & {
   name: string
   category: ClientCategory
@@ -52,6 +59,8 @@ export type ClientRow = BaseColumns & {
   memo: string | null
   /** 거래처 목록 상단 고정 순서(1~10). null이면 고정 안 함. */
   pin_order: number | null
+  /** 세금계산서 발행 방식. DB 기본값 PER_SALE. */
+  invoice_mode: ClientInvoiceMode
 }
 
 /** 거래처 담당자 (거래처마다 여러 명). clients.contact_name/phone은 첫 번째 담당자로 맞춰 둔다. */
@@ -141,6 +150,12 @@ export type SaleRow = BaseColumns & {
   weight_ton: number | null
   /** 담당자 이름 — 거래처 출처면 source_minor에 거래처 이름이 들어가서 따로 둔다 */
   contact_name: string | null
+  /** 손택스로 발행함 표시한 시각(ISO). null = 미발행. 바꿀 때는 set_sales_tax_invoice_issued RPC. */
+  tax_invoice_issued_at: string | null
+  /** 첫 텔레그램 계산서 알림 보낸 시각(중복 방지). 서버가 직접 update. */
+  tax_invoice_notified_at: string | null
+  /** 미발행 재알림 보낸 시각(한 번만). 서버가 직접 update. */
+  tax_invoice_reminded_at: string | null
 }
 
 export type ExpenseRow = BaseColumns & {
@@ -241,6 +256,8 @@ export type SettingsRow = BaseColumns & {
   popbill_corp_num: string | null
   popbill_user_id: string | null
   popbill_is_test: boolean
+  /** 계산서 도우미 시작일(YYYY-MM-DD). 이 날짜 이후(포함) 매출만 대상. DB 기본값 2026-12-01. */
+  tax_invoice_start_date: string
 }
 
 export type MemoKind = "DISPATCH" | "WORK" | "ORDER"
@@ -399,6 +416,17 @@ export type Database = {
           p_record_id: string
         }
         Returns: undefined
+      }
+      /**
+       * 매출 세금계산서 발행함 표시(true) / 되돌리기(false). 줄마다 audit_logs UPDATE 기록.
+       * 이미 그 상태이거나 삭제된 매출은 건너뛴다. 실제로 바뀐 건수를 돌려준다.
+       */
+      set_sales_tax_invoice_issued: {
+        Args: {
+          p_sale_ids: string[]
+          p_issued: boolean
+        }
+        Returns: number
       }
       create_dispatch: {
         Args: {

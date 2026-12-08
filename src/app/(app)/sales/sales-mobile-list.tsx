@@ -24,10 +24,13 @@ import { formatDateWithWeekday, formatMonthDay } from "@/lib/date"
 import { formatKRW } from "@/lib/money"
 import { groupSalesByDay } from "@/lib/sales-list"
 import type { SaleRow } from "@/lib/supabase/database.types"
+import { TAX_INVOICE_BADGE_LABELS, type SaleTaxBadges, type TaxInvoiceStatus } from "@/lib/tax-invoice"
 import { cn } from "@/lib/utils"
 
 interface SalesMobileListProps {
   sales: SaleRow[]
+  /** 세금계산서 매출 줄의 작은 표시(계산서 대기·예정·발행함). 대상 아닌 매출은 없음 */
+  taxBadges?: SaleTaxBadges
   /** false면 "선택" 줄을 숨긴다 (기본 true) */
   selectable?: boolean
   selectMode: boolean
@@ -39,6 +42,30 @@ interface SalesMobileListProps {
   /** 실수로 입금 처리했을 때 되돌린다 (작업 시트의 작은 "입금 취소") */
   onCancelPaid: (sale: SaleRow) => void
   onDelete: (sale: SaleRow) => void
+}
+
+const TAX_BADGE_CLASS: Record<TaxInvoiceStatus, string> = {
+  PENDING: "text-destructive",
+  SCHEDULED: "text-muted-foreground",
+  ISSUED: "text-muted-foreground",
+}
+
+/** 계산서 작은 표시 — 누르면 계산서 상세 */
+export function TaxBadgeLink({
+  badge,
+  className,
+}: {
+  badge: { status: TaxInvoiceStatus; key: string }
+  className?: string
+}) {
+  return (
+    <Link
+      href={`/tax-invoices/${badge.key}`}
+      className={cn("text-[11px] leading-4 underline-offset-2 hover:underline", TAX_BADGE_CLASS[badge.status], className)}
+    >
+      {TAX_INVOICE_BADGE_LABELS[badge.status]}
+    </Link>
+  )
 }
 
 function PaidLabel({ sale }: { sale: SaleRow }) {
@@ -63,6 +90,7 @@ function PaidLabel({ sale }: { sale: SaleRow }) {
  */
 export function SalesMobileList({
   sales,
+  taxBadges,
   selectable = true,
   selectMode,
   onSelectModeChange,
@@ -190,6 +218,10 @@ export function SalesMobileList({
                       미입금
                     </span>
                   )}
+                  {taxBadges?.[sale.id] && !selectMode ? (
+                    // 줄 전체 버튼 위로 올려서 이 글자만 따로 눌린다(계산서 상세로)
+                    <TaxBadgeLink badge={taxBadges[sale.id]} className="pointer-events-auto relative z-10" />
+                  ) : null}
                 </div>
               </div>
             )
@@ -201,6 +233,7 @@ export function SalesMobileList({
           {sheetSale ? (
             <SaleActionSheetBody
               sale={sheetSale}
+              taxBadge={taxBadges?.[sheetSale.id]}
               onPay={() => {
                 setIsSheetOpen(false)
                 onPay(sheetSale)
@@ -223,11 +256,14 @@ export function SalesMobileList({
 
 export function SaleActionSheetBody({
   sale,
+  taxBadge,
   onPay,
   onCancelPaid,
   onDelete,
 }: {
   sale: SaleRow
+  /** 세금계산서 표시(있으면 "계산서 대기 · 보기" 줄) */
+  taxBadge?: { status: TaxInvoiceStatus; key: string }
   onPay: () => void
   onCancelPaid: () => void
   onDelete: () => void
@@ -292,6 +328,13 @@ export function SaleActionSheetBody({
             ? ` · 사업자 정보 ${sale.billing_entity_name}`
             : ""}
         </p>
+
+        {taxBadge ? (
+          <p className="text-sm text-muted-foreground">
+            계산서{" "}
+            <TaxBadgeLink badge={taxBadge} className="text-sm underline" />
+          </p>
+        ) : null}
 
         {sale.cargo_note || sale.weight_ton != null ? (
           <p className="text-sm text-muted-foreground">

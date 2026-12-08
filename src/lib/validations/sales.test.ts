@@ -42,6 +42,9 @@ const baseRow: SaleRow = {
   cargo_note: "냉동3p",
   weight_ton: 1.5,
   contact_name: "이준호",
+  tax_invoice_issued_at: null,
+  tax_invoice_notified_at: null,
+  tax_invoice_reminded_at: null,
 }
 
 /**

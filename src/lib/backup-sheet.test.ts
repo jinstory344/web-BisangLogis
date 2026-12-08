@@ -30,6 +30,9 @@ describe("salesToSheet", () => {
       cargo_note: null,
       weight_ton: null,
       contact_name: null,
+      tax_invoice_issued_at: null,
+      tax_invoice_notified_at: null,
+      tax_invoice_reminded_at: null,
     }
     const [header, row] = salesToSheet([sale])
     expect(row).toHaveLength(header.length)

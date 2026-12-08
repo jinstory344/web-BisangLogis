@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { formatBizNo } from "@/lib/biz-no"
 import { type ClientDuplicate } from "@/lib/client-duplicates"
 import { cn } from "@/lib/utils"
+import { CLIENT_INVOICE_MODE_OPTIONS } from "@/lib/tax-invoice"
 import { clientFormSchema, type ClientFormValues } from "@/lib/validations/client"
 
 import { findDuplicateClientsAction, type ClientActionState } from "./actions"
@@ -72,7 +73,7 @@ function TextField({
   inputProps,
 }: {
   form: ReturnType<typeof useForm<ClientFormValues>>
-  name: Exclude<keyof ClientFormValues, "category" | "memo" | "contacts">
+  name: Exclude<keyof ClientFormValues, "category" | "memo" | "contacts" | "invoice_mode">
   label: string
   inputProps?: ComponentProps<typeof Input>
 }) {
@@ -295,6 +296,39 @@ export function ClientForm({
             inputProps={{ type: "email" }}
           />
         </div>
+
+        {/* 계산서 발행 방식: 건별(매출마다) / 월 합산(그달 말일에 한 장) / 발행 안 함 */}
+        <FormField
+          control={form.control}
+          name="invoice_mode"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>계산서 발행</FormLabel>
+              <div role="radiogroup" aria-label="계산서 발행" className="grid grid-cols-3 gap-2">
+                {CLIENT_INVOICE_MODE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={field.value === option.value}
+                    onClick={() => field.onChange(option.value)}
+                    className={cn(
+                      "h-10 rounded-lg border px-1 text-[13px] whitespace-nowrap",
+                      field.value === option.value
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "text-foreground/80"
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {CLIENT_INVOICE_MODE_OPTIONS.find((o) => o.value === field.value)?.hint}
+              </p>
+            </FormItem>
+          )}
+        />
 
         <FormField
           control={form.control}

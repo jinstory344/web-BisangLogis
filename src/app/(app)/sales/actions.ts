@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
+import { after } from "next/server"
 
 import { recordAuditLog } from "@/lib/audit/log"
 import { getMonthRange } from "@/lib/date"
@@ -18,6 +19,7 @@ import { cancelPaidPatch, markPaidPatch } from "@/lib/sales-payment"
 import { softDelete } from "@/lib/soft-delete/soft-delete"
 import { safeReturnPath } from "@/lib/return-to"
 import { createClient } from "@/lib/supabase/server"
+import { notifyTaxInvoiceForSale } from "@/lib/telegram/tax-invoice"
 import {
   coerceSaleFormData,
   resolveSaleClientId,
@@ -210,7 +212,7 @@ export async function createSaleAction(
     if (isDuplicate) return { error: null, duplicate: true }
   }
 
-  const { error } = await supabase.rpc("create_sale", {
+  const { data: newSaleId, error } = await supabase.rpc("create_sale", {
     p_sale_date: values.sale_date,
     p_origin: values.origin,
     p_destination: values.destination,
@@ -235,7 +237,11 @@ export async function createSaleAction(
     return { error: `저장 실패: ${error.message}` }
   }
 
+  // 세금계산서 발행할 것이면 텔레그램 알림 — 응답을 보낸 뒤에(저장을 늦추거나 실패시키지 않게)
+  if (newSaleId) after(() => notifyTaxInvoiceForSale(newSaleId))
+
   revalidatePath("/sales")
+  revalidatePath("/tax-invoices")
   revalidatePath("/")
   // 등록이 끝나면 장부(홈)로 돌아간다.
   redirect("/")
@@ -284,6 +290,7 @@ export async function updateSaleAction(
   }
 
   revalidatePath("/sales")
+  revalidatePath("/tax-invoices")
   // 비상(홈) 화면의 합계·목록·미입금도 바로 바뀌게
   revalidatePath("/")
   revalidatePath(`/sales/${id}`)

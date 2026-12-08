@@ -232,12 +232,13 @@ export async function createClientAction(
 
   const supabase = await createClient()
   // name·category는 빈 문자열이 올 수 없는 필수 값이라 null 변환에서 뺀다 (category의 타입이 string으로 넓어지지 않게).
-  const { name, category, contacts: rawContacts, ...optional } = parsed.data
+  const { name, category, invoice_mode, contacts: rawContacts, ...optional } = parsed.data
   const contacts = cleanContacts(rawContacts)
   // 첫 번째 담당자는 거래처 칸에도 적어 둔다(예전 화면·매출 거래처 고르기 등이 그대로 쓰도록)
   const values = {
     name,
     category,
+    invoice_mode,
     ...nullifyEmptyStrings(optional),
     contact_name: contacts[0]?.name ?? null,
     contact_phone: contacts[0]?.phone ?? null,
@@ -264,6 +265,7 @@ export async function createClientAction(
   if (contactError) return { error: contactError }
 
   revalidatePath("/clients")
+  revalidatePath("/tax-invoices")
   redirect("/clients")
 }
 
@@ -279,12 +281,13 @@ export async function updateClientAction(
 
   const supabase = await createClient()
   // name·category는 빈 문자열이 올 수 없는 필수 값이라 null 변환에서 뺀다 (category의 타입이 string으로 넓어지지 않게).
-  const { name, category, contacts: rawContacts, ...optional } = parsed.data
+  const { name, category, invoice_mode, contacts: rawContacts, ...optional } = parsed.data
   const contacts = cleanContacts(rawContacts)
   // 첫 번째 담당자는 거래처 칸에도 적어 둔다(예전 화면·매출 거래처 고르기 등이 그대로 쓰도록)
   const values = {
     name,
     category,
+    invoice_mode,
     ...nullifyEmptyStrings(optional),
     contact_name: contacts[0]?.name ?? null,
     contact_phone: contacts[0]?.phone ?? null,
@@ -318,6 +321,7 @@ export async function updateClientAction(
   if (contactError) return { error: contactError }
 
   revalidatePath("/clients")
+  revalidatePath("/tax-invoices")
   redirect("/clients")
 }
 

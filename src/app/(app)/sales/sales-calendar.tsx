@@ -5,6 +5,7 @@ import { useMemo } from "react"
 import { DayPickCalendar, DayPickEmpty, type CalendarLine } from "@/components/list/day-pick-calendar"
 import { groupRowsByDate } from "@/lib/day-groups"
 import type { SaleRow } from "@/lib/supabase/database.types"
+import type { SaleTaxBadges } from "@/lib/tax-invoice"
 
 import { SalesList } from "./sales-list"
 
@@ -17,12 +18,15 @@ export function SalesCalendar({
   today,
   cells,
   sales,
+  taxBadges,
 }: {
   anchor: string
   today: string
   cells: Record<string, CalendarLine[]>
   /** 그 달 매출 (거르기 적용, 그날 안에서는 최근 등록 먼저) */
   sales: SaleRow[]
+  /** 세금계산서 매출 줄의 작은 표시 */
+  taxBadges?: SaleTaxBadges
 }) {
   const byDate = useMemo(() => groupRowsByDate(sales, (sale) => sale.sale_date), [sales])
 
@@ -42,6 +46,7 @@ export function SalesCalendar({
             <SalesList
               key={date}
               sales={rows}
+              taxBadges={taxBadges}
               summary={{
                 count: rows.length,
                 totalAmount: rows.reduce((sum, row) => sum + row.total_amount, 0),

@@ -22,6 +22,7 @@ import {
 } from "@/lib/date"
 import { formatKRW } from "@/lib/money"
 import type { SaleRow } from "@/lib/supabase/database.types"
+import type { SaleTaxBadges } from "@/lib/tax-invoice"
 
 import { SalesMobileList } from "./sales-mobile-list"
 import {
@@ -43,6 +44,8 @@ interface SalesListProps {
   totalPages: number
   /** false면 "선택"(여러 건 입금·삭제) 줄을 숨긴다 — 달력 아래 그날 내역처럼 짧은 목록 */
   selectable?: boolean
+  /** 세금계산서 매출 줄의 작은 표시(계산서 대기·예정·발행함) */
+  taxBadges?: SaleTaxBadges
 }
 
 
@@ -52,6 +55,7 @@ export function SalesList({
   page,
   totalPages,
   selectable = true,
+  taxBadges,
 }: SalesListProps) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -202,6 +206,7 @@ export function SalesList({
       <div>
         <SalesMobileList
           sales={sales}
+          taxBadges={taxBadges}
           selectable={selectable}
           selectMode={selectMode}
           onSelectModeChange={changeSelectMode}

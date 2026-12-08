@@ -45,6 +45,15 @@ export default async function EditSalePage({
         </Button>
       </div>
       <div className="mt-4 max-w-lg">
+        {sale.tax_invoice_issued_at ? (
+          // 계산서 도우미에서 발행함으로 표시한 매출
+          <p
+            role="note"
+            className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm leading-relaxed"
+          >
+            이미 손택스로 발행한 계산서예요. 금액·날짜를 바꾸면 수정세금계산서가 필요해요.
+          </p>
+        ) : null}
         <SalesForm
           action={updateSaleAction.bind(null, id, returnTo)}
           defaultValues={defaultValues}

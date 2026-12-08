@@ -41,6 +41,7 @@ export default async function EditClientPage({
         : [{ name: client.contact_name ?? "", phone: client.contact_phone ?? "" }],
     contact_email: client.contact_email ?? "",
     memo: client.memo ?? "",
+    invoice_mode: client.invoice_mode ?? "PER_SALE",
   }
 
   return (

@@ -12,6 +12,11 @@ export function getTodayInSeoul(): string {
   )
 }
 
+/** ISO 시각(timestamptz)을 서울 기준 yyyy-MM-dd 날짜로 */
+export function toSeoulDate(iso: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: SEOUL_TIME_ZONE }).format(new Date(iso))
+}
+
 export interface DateRange {
   from: string
   to: string

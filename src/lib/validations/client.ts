@@ -21,6 +21,8 @@ export const clientFormSchema = z.object({
   ),
   contact_email: z.union([z.literal(""), z.string().trim().email("이메일 형식이 올바르지 않습니다")]),
   memo: z.string().trim(),
+  /** 세금계산서 발행 방식: 건별 / 월 합산 / 발행 안 함 */
+  invoice_mode: z.enum(["PER_SALE", "MONTHLY", "NONE"]),
 })
 
 export type ClientFormValues = z.infer<typeof clientFormSchema>
@@ -36,6 +38,7 @@ export const clientFormDefaults: ClientFormValues = {
   contacts: [{ name: "", phone: "" }],
   contact_email: "",
   memo: "",
+  invoice_mode: "PER_SALE",
 }
 
 /** 이름이 있는 담당자만, 앞뒤 빈칸을 정리해서 */
