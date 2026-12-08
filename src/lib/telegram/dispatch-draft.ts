@@ -6,6 +6,7 @@ import type { DropoffType } from "@/lib/supabase/database.types"
 import { callTelegram } from "@/lib/telegram/bot"
 import {
   clientOrigins,
+  contactPlan,
   feeFor,
   guessClientByRoute,
   hospitalMode,
@@ -15,6 +16,7 @@ import {
   rankClients,
   routeDriverAmounts,
   routeKey,
+  type ContactPlan,
   type HistoryRow,
   type RouteOption,
 } from "@/lib/telegram/dispatch-suggest"
@@ -35,7 +37,7 @@ import { saveDispatch } from "@/lib/telegram/save-dispatch"
  * 화면 고치기는 웹훅 응답에 실어 보내(텔레그램 왕복 한 번 절약), 배차 기록은 필요한 단계에서 그 거래처 것만 읽는다.
  */
 
-type Step = "client" | "origin" | "dest" | "hospital" | "await_route" | "await_dest" | "amount" | "date"
+type Step = "client" | "origin" | "dest" | "hospital" | "await_route" | "await_dest" | "amount" | "contact" | "date"
 
 type DraftData = {
   step: Step
@@ -72,6 +74,12 @@ type DraftData = {
   picked: number[]
   /** 날짜 선택(여러 날) 화면 */
   pickDate?: boolean
+  /** 담당자: 없음(조은물류처럼) / 자동(한 명) / 고르기(아토무역처럼) */
+  contactMode?: ContactPlan["mode"]
+  contacts?: { name: string; phone: string | null }[]
+  contactName?: string | null
+  contactPhone?: string | null
+  contactChosen?: boolean
   messageId: number | null
 }
 
@@ -86,6 +94,7 @@ const DATE_BASE = 50
 const DATE_TYPED = 9
 const DATE_PAST = 7
 const DATE_FUTURE = 14
+const NO_CONTACT = 99
 
 const DROPOFF_LONG: Record<DropoffType, string> = { SAME_DAY: "당일 하차", NEXT_DAY: "익일 하차" }
 
@@ -95,7 +104,7 @@ async function loadHistory(supabase: Admin, clientId: string | null): Promise<Hi
   const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
   let query = supabase
     .from("dispatches")
-    .select("client_id, dispatch_date, origin, destination, freight_amount, fee_amount")
+    .select("client_id, dispatch_date, origin, destination, freight_amount, fee_amount, contact_name, contact_phone")
     .is("deleted_at", null)
     .gte("dispatch_date", since)
   if (clientId) query = query.eq("client_id", clientId)
@@ -141,7 +150,10 @@ function header(d: DraftData): string[] {
   if (d.driverOrigin && d.driverDestination && d.step !== "date") {
     lines.push(`(기사 문자: ${d.driverOrigin} → ${d.driverDestination})`)
   }
-  if (d.clientId) lines.push(`거래처: ${d.clientName ?? "?"}${d.guessed ? " (경로로 찾음)" : ""}`)
+  if (d.clientId) {
+    const who = d.contactName ? ` · 담당 ${d.contactName}` : ""
+    lines.push(`거래처: ${d.clientName ?? "?"}${who}${d.guessed ? " (경로로 찾음)" : ""}`)
+  }
   if (d.origin && d.destination) lines.push(`경로: ${d.origin} → ${d.destination}`)
   else if (d.origin) lines.push(`상차지: ${d.origin}`)
   if (d.freight !== null) {
@@ -252,6 +264,17 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
         ],
       }
     }
+    case "contact":
+      return {
+        text: [...head, "", "담당자를 골라 주세요."].join("\n"),
+        keyboard: [
+          ...rows(
+            (d.contacts ?? []).map((c, i) => ({ text: c.name, callback_data: `dn:${id}:${i}` })),
+            3
+          ),
+          [{ text: "담당자 없이", callback_data: `dn:${id}:${NO_CONTACT}` }, stop],
+        ],
+      }
     case "date": {
       const today = getTodayInSeoul()
       const dayButton = (offset: number, label?: string): Button => {
@@ -339,6 +362,7 @@ function afterClient(d: DraftData, history: HistoryRow[]) {
     d.step = "client"
     return
   }
+  applyContactPlan(d, history)
   if (d.guessed && d.origin && d.destination) {
     afterRoute(d, history)
     return
@@ -385,9 +409,45 @@ function afterRoute(d: DraftData, history: HistoryRow[]) {
   d.step = "amount"
 }
 
+/** 그 거래처의 담당자 규칙을 적용(고르기면 운임 다음에 담당자 단계) */
+function applyContactPlan(d: DraftData, history: HistoryRow[]) {
+  if (!d.clientId) return
+  const plan = contactPlan(history, d.clientId)
+  d.contactMode = plan.mode
+  d.contactChosen = false
+  d.contactName = plan.mode === "auto" ? plan.name : null
+  d.contactPhone = plan.mode === "auto" ? plan.phone : null
+  if (plan.mode === "pick" && (d.contacts ?? []).length === 0) {
+    // 거래처 담당자 목록이 없으면 지난 배차에 쓴 담당자들로
+    const seen = new Map<string, string | null>()
+    for (const r of history) {
+      if (r.client_id === d.clientId && r.contact_name && !seen.has(r.contact_name)) {
+        seen.set(r.contact_name, r.contact_phone ?? null)
+      }
+    }
+    d.contacts = [...seen.entries()].slice(0, 9).map(([name, phone]) => ({ name, phone }))
+  }
+}
+
+/** 운임 다음: 담당자를 골라야 하는 거래처면 담당자, 아니면 날짜 */
+function afterAmount(d: DraftData) {
+  d.step = d.contactMode === "pick" && !d.contactChosen ? "contact" : "date"
+}
+
 function setAmount(d: DraftData, driverAmount: number) {
   d.freight = driverAmount + d.fee
-  d.step = "date"
+  afterAmount(d)
+}
+
+/** 거래처 담당자 목록(정렬 순서대로) */
+async function loadContacts(supabase: Admin, clientId: string) {
+  const { data } = await supabase
+    .from("client_contacts")
+    .select("name, phone")
+    .eq("client_id", clientId)
+    .is("deleted_at", null)
+    .order("sort_order")
+  return data ?? []
 }
 
 function toParsed(d: DraftData, date: string): ParsedDispatch {
@@ -395,8 +455,8 @@ function toParsed(d: DraftData, date: string): ParsedDispatch {
     dispatch_date: date,
     client_id: d.clientId as string,
     client_name: d.clientName ?? "",
-    contact_name: null,
-    contact_phone: null,
+    contact_name: d.contactName ?? null,
+    contact_phone: d.contactName ? (d.contactPhone ?? null) : null,
     origin: d.origin as string,
     destination: d.destination as string,
     dropoff_type: d.dropoff,
@@ -415,15 +475,21 @@ function toParsed(d: DraftData, date: string): ParsedDispatch {
   }
 }
 
-/** 초안은 부른 쪽에서 이미 지웠다(두 번 눌림 방지) */
-async function finish(supabase: Admin, chatId: number, d: DraftData, date: string) {
-  const summary = [...header({ ...d, step: "date" }), `날짜: ${dayLabel(date)} 상차 · ${DROPOFF_LONG[d.dropoff]}`]
+function finalSummary(d: DraftData, date: string): string[] {
+  return [...header({ ...d, step: "date" }), `날짜: ${dayLabel(date)} 상차 · ${DROPOFF_LONG[d.dropoff]}`]
+}
+
+/**
+ * 저장(웹훅 응답을 보낸 뒤 뒤에서 돈다 — 버튼은 이미 "등록 중"으로 바뀜).
+ * 초안은 부른 쪽에서 이미 지웠다(두 번 눌림 방지).
+ */
+async function finish(chatId: number, d: DraftData, date: string) {
   const edit = (status: string) =>
     d.messageId !== null
       ? callTelegram("editMessageText", {
           chat_id: chatId,
           message_id: d.messageId,
-          text: [...summary, "", status].join("\n"),
+          text: [...finalSummary(d, date), "", status].join("\n"),
         })
       : null
   const parsed = toParsed(d, date)
@@ -431,21 +497,6 @@ async function finish(supabase: Admin, chatId: number, d: DraftData, date: strin
     await edit("⚠️ 금액이 너무 커요. 등록하지 않았어요.")
     return
   }
-  // 버튼은 바로 "등록 중"으로 바꿔 없애고(다시 누르지 않게), 담당자 찾기·저장은 같이 진행
-  const [, last] = await Promise.all([
-    edit("⏳ 등록 중…"),
-    // 담당자는 그 거래처 지난 배차의 담당자로 (건마다 다르면 앱에서 고친다)
-    supabase
-      .from("dispatches")
-      .select("contact_name, contact_phone")
-      .eq("client_id", parsed.client_id)
-      .is("deleted_at", null)
-      .not("contact_name", "is", null)
-      .order("created_at", { ascending: false })
-      .limit(1),
-  ])
-  parsed.contact_name = last.data?.[0]?.contact_name ?? null
-  parsed.contact_phone = last.data?.[0]?.contact_phone ?? null
   const savedId = await saveDispatch(chatId, parsed)
   await edit(savedId ? "✅ 등록했어요 (아래)" : "⚠️ 등록하지 못했어요 (아래 안내)")
 }
@@ -461,10 +512,11 @@ async function saveDraft(supabase: Admin, id: number, d: DraftData) {
 
 export async function startDispatchDraft(chatId: number, driver: DriverText) {
   const supabase = createAdminClient()
-  const [history, clientsRes, vehiclesRes] = await Promise.all([
+  const [history, clientsRes, vehiclesRes, contactsRes] = await Promise.all([
     loadHistory(supabase, null),
     supabase.from("clients").select("id, name").is("deleted_at", null),
     supabase.from("vehicles").select("id, plate_no, driver_name, driver_phone").is("deleted_at", null),
+    supabase.from("client_contacts").select("client_id, name, phone").is("deleted_at", null).order("sort_order"),
   ])
   const clients = clientsRes.data ?? []
   const nameOf = (id: string | null) => clients.find((c) => c.id === id)?.name ?? null
@@ -508,6 +560,9 @@ export async function startDispatchDraft(chatId: number, driver: DriverText) {
       d.clientId = guess
       d.clientName = nameOf(guess)
       d.guessed = true
+      d.contacts = (contactsRes.data ?? [])
+        .filter((c) => c.client_id === guess)
+        .map((c) => ({ name: c.name, phone: c.phone }))
       // 띄어쓰기 등이 달라도 내가 쓰던 표기로
       const k = routeKey(d.origin, d.destination)
       const same = history.find((r) => r.client_id === guess && routeKey(r.origin, r.destination) === k)
@@ -548,11 +603,20 @@ type Query = {
  * 버튼 처리. 버튼 응답(answerCallbackQuery)은 route.ts가 이미 보냈다.
  * 화면을 고칠 게 있으면 그 요청을 돌려준다(웹훅 응답으로 보냄).
  */
-export async function handleDraftCallback(chatId: number, query: Query): Promise<WebhookReply | null> {
+export type CallbackResult = {
+  /** 웹훅 응답으로 바로 보낼 화면 고치기 */
+  reply: WebhookReply | null
+  /** 응답을 보낸 뒤 뒤에서 할 일(저장 등) */
+  later?: () => Promise<void>
+}
+
+const NONE: CallbackResult = { reply: null }
+
+export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dt|dd|do|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dt|dd|do|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
-  if (!match) return null
+  if (!match) return NONE
   const [, action, idText, argText] = match
   const id = Number(idText)
   const arg = argText === undefined ? -1 : Number(argText)
@@ -565,14 +629,17 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
     .eq("chat_id", chatId)
     .maybeSingle()
   if (!row) {
-    return query.message
-      ? {
-          method: "editMessageReplyMarkup",
-          chat_id: chatId,
-          message_id: query.message.message_id,
-          reply_markup: { inline_keyboard: [] },
-        }
-      : null
+    // 이미 끝난 배차의 버튼 — 버튼만 없앤다
+    return {
+      reply: query.message
+        ? {
+            method: "editMessageReplyMarkup",
+            chat_id: chatId,
+            message_id: query.message.message_id,
+            reply_markup: { inline_keyboard: [] },
+          }
+        : null,
+    }
   }
   const d = row.data as unknown as DraftData
   d.origins ??= []
@@ -580,24 +647,41 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
   if (query.message) d.messageId = query.message.message_id
 
   if (action === "dt") {
-    if (d.step !== "date") return null
+    if (d.step !== "date") return NONE
     const today = getTodayInSeoul()
     const offset = arg - DATE_BASE
     const date =
       arg === DATE_TYPED ? d.date : offset >= -DATE_PAST && offset <= DATE_FUTURE ? shiftDay(today, offset) : null
-    if (!date) return null
+    if (!date) return NONE
     // 두 번 눌러도 한 건만: 초안을 먼저 지우고, 지운 쪽만 저장한다
     const { data: claimed } = await supabase.from("telegram_dispatch_drafts").delete().eq("id", id).select("id")
-    if (!claimed || claimed.length === 0) return null
-    await finish(supabase, chatId, d, date)
-    return null
+    if (!claimed || claimed.length === 0) return NONE
+    // 버튼은 바로 "등록 중"으로 바꾸고(웹훅 응답), 저장은 뒤에서
+    const reply: WebhookReply | null =
+      d.messageId !== null
+        ? {
+            method: "editMessageText",
+            chat_id: chatId,
+            message_id: d.messageId,
+            text: [...finalSummary(d, date), "", "⏳ 등록 중…"].join("\n"),
+          }
+        : null
+    return { reply, later: () => finish(chatId, d, date) }
   }
 
   if (action === "dx") {
     await supabase.from("telegram_dispatch_drafts").delete().eq("id", id)
-    return d.messageId !== null
-      ? { method: "editMessageText", chat_id: chatId, message_id: d.messageId, text: "그만뒀어요. 등록하지 않았어요." }
-      : null
+    return {
+      reply:
+        d.messageId !== null
+          ? {
+              method: "editMessageText",
+              chat_id: chatId,
+              message_id: d.messageId,
+              text: "그만뒀어요. 등록하지 않았어요.",
+            }
+          : null,
+    }
   }
 
   // 배차 기록은 필요한 단계에서만, 그 거래처 것만
@@ -607,11 +691,13 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
   switch (action) {
     case "dc": {
       const clientId = d.clientIds[arg]
-      if (!clientId) return null
+      if (!clientId) return NONE
       d.clientId = clientId
       d.clientName = d.clientNames[arg] ?? null
       d.guessed = false
-      afterClient(d, await history())
+      const [past, contacts] = await Promise.all([history(), loadContacts(supabase, clientId)])
+      d.contacts = contacts
+      afterClient(d, past)
       break
     }
     case "dca": {
@@ -626,6 +712,10 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
     case "dcc":
       d.clientId = null
       d.clientName = null
+      d.contactMode = undefined
+      d.contacts = []
+      d.contactName = null
+      d.contactPhone = null
       d.guessed = false
       d.origin = d.driverOrigin
       d.destination = d.driverDestination
@@ -640,7 +730,7 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       break
     case "dp": {
       const origin = d.origins[arg]
-      if (!origin) return null
+      if (!origin) return NONE
       pickOrigin(d, await history(), origin)
       break
     }
@@ -650,14 +740,14 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       break
     case "dr": {
       const route = d.routes[arg]
-      if (!route) return null
+      if (!route) return NONE
       d.origin = route.origin
       d.destination = route.destination
       afterRoute(d, await history())
       break
     }
     case "dk":
-      if (!d.driverOrigin || !d.driverDestination) return null
+      if (!d.driverOrigin || !d.driverDestination) return NONE
       d.origin = d.driverOrigin
       d.destination = d.driverDestination
       afterRoute(d, await history())
@@ -671,12 +761,12 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       d.step = "await_dest"
       break
     case "dh": {
-      if (arg < 0 || arg >= d.hospitals.length) return null
+      if (arg < 0 || arg >= d.hospitals.length) return NONE
       d.picked = d.picked.includes(arg) ? d.picked.filter((i) => i !== arg) : [...d.picked, arg]
       break
     }
     case "dhd": {
-      if (d.picked.length === 0) return null
+      if (d.picked.length === 0) return NONE
       d.origin = d.hospitalOrigin
       d.destination = joinHospitals(d.picked.map((i) => d.hospitals[i]))
       afterRoute(d, await history())
@@ -684,7 +774,7 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
     }
     case "da": {
       const amount = d.amounts[arg]
-      if (amount === undefined || d.step !== "amount") return null
+      if (amount === undefined || d.step !== "amount") return NONE
       setAmount(d, amount)
       break
     }
@@ -692,20 +782,30 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       // 운임이 비면 수수료만 남지 않게
       d.fee = 0
       d.freight = null
+      afterAmount(d)
+      break
+    case "dn": {
+      if (d.step !== "contact") return NONE
+      const picked = arg === NO_CONTACT ? null : (d.contacts ?? [])[arg]
+      if (arg !== NO_CONTACT && !picked) return NONE
+      d.contactName = picked?.name ?? null
+      d.contactPhone = picked?.phone ?? null
+      d.contactChosen = true
       d.step = "date"
       break
+    }
     case "dd":
       d.pickDate = !d.pickDate
       break
     case "do": {
       const next: DropoffType = arg === 1 ? "NEXT_DAY" : arg === 0 ? "SAME_DAY" : d.dropoff
-      if (next === d.dropoff) return null
+      if (next === d.dropoff) return NONE
       d.dropoff = next
       break
     }
   }
   await saveDraft(supabase, id, d)
-  return d.messageId !== null ? editReply(chatId, id, d) : null
+  return { reply: d.messageId !== null ? editReply(chatId, id, d) : null }
 }
 
 /** "평택-이천" 또는 두 줄 → [상차지, 하차지] */

@@ -10,6 +10,8 @@ export type HistoryRow = {
   destination: string
   freight_amount: number | null
   fee_amount: number
+  contact_name?: string | null
+  contact_phone?: string | null
 }
 
 export type RouteOption = {
@@ -97,6 +99,23 @@ export function originDestinations(history: HistoryRow[], clientId: string, orig
     clientId,
     limit
   )
+}
+
+export type ContactPlan = { mode: "none" } | { mode: "auto"; name: string; phone: string | null } | { mode: "pick" }
+
+/**
+ * 담당자 정하기 (그 거래처 최근 배차 30건 기준).
+ * - 대부분 담당자 없이 등록했으면 없음 (조은물류·올기·우영처럼)
+ * - 담당자가 두 명 넘게 섞여 있으면 고르기 (아토무역처럼)
+ * - 한 명이면 그 사람
+ */
+export function contactPlan(history: HistoryRow[], clientId: string): ContactPlan {
+  const recent = history.filter((r) => r.client_id === clientId).slice(0, 30)
+  const named = recent.filter((r) => r.contact_name)
+  if (named.length === 0 || named.length * 2 <= recent.length) return { mode: "none" }
+  const names = new Set(named.map((r) => r.contact_name))
+  if (names.size >= 2) return { mode: "pick" }
+  return { mode: "auto", name: named[0].contact_name as string, phone: named[0].contact_phone ?? null }
 }
 
 /** 같은 거래처·같은 경로의 지난 기사 운임(청구 운임 − 수수료), 최근 것부터 겹치지 않게 */

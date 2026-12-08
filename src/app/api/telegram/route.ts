@@ -1,6 +1,6 @@
 import { insertExpenseWithInstallments, softDeleteExpense } from "@/lib/expense-installment-db"
 import { revalidatePath } from "next/cache"
-import { NextResponse } from "next/server"
+import { after, NextResponse } from "next/server"
 
 import { getTodayInSeoul } from "@/lib/date"
 import { formatKRW, isVatExemptForPayment } from "@/lib/money"
@@ -376,7 +376,10 @@ async function handleCancel(query: NonNullable<TelegramUpdate["callback_query"]>
  */
 export async function GET() {
   if (process.env.TELEGRAM_BOT_TOKEN) await callTelegram("getMe", {}).catch(() => null)
-  return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } })
+  return NextResponse.json(
+    { ok: true, region: process.env.VERCEL_REGION ?? null },
+    { headers: { "Cache-Control": "no-store" } }
+  )
 }
 
 /** 텔레그램 봇 웹훅: 허락된 대화방의 메시지로 매출·지출·배차를 등록하고 [취소] 버튼을 처리한다. */
@@ -411,11 +414,23 @@ export async function POST(request: Request) {
         await handleTaxCallback(query)
       } else if (data.startsWith("d")) {
         // 버튼 배차: 버튼의 빙글빙글은 받자마자 멈추고, 화면 고치기는 웹훅 응답에 실어 보낸다(텔레그램 왕복 한 번 절약)
+        // 텔레그램에 답(answerCallbackQuery)과 저장 같은 오래 걸리는 일은 응답을 보낸 뒤(after) 뒤에서 한다.
         const started = Date.now()
-        const answered = callTelegram("answerCallbackQuery", { callback_query_id: query.id })
-        const reply = await handleDraftCallback(chatId, query)
-        await answered
-        console.log(`telegram button ${data.split(":")[0]} ${Date.now() - started}ms`)
+        const answered = callTelegram("answerCallbackQuery", { callback_query_id: query.id }).catch(() => null)
+        const { reply, later } = await handleDraftCallback(chatId, query)
+        const replied = Date.now() - started
+        after(async () => {
+          await answered
+          if (later) {
+            await later().catch(async (error) => {
+              console.error("telegram dispatch save failed", error)
+              await sendText(chatId, "⚠️ 등록 중 오류가 났어요. 등록됐는지 앱에서 확인해 주세요.").catch(() => {})
+            })
+          }
+          console.log(
+            `telegram button ${data.split(":")[0]} reply ${replied}ms total ${Date.now() - started}ms region ${process.env.VERCEL_REGION ?? "-"}`
+          )
+        })
         if (reply) return NextResponse.json(reply)
       } else {
         await handleCancel(query)

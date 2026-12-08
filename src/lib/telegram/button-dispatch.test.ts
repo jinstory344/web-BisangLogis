@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   clientOrigins,
+  contactPlan,
   clientRoutes,
   feeFor,
   guessClientByRoute,
@@ -126,6 +127,38 @@ describe("버튼 후보", () => {
     expect(feeFor(history, "jo", "인천남동 조은푸드", "동탄CJ 2센터")).toBe(40000)
     expect(feeFor(history, "jo", "인천남동 조은푸드", "김포컬리")).toBe(40000) // 처음 가는 경로 → 최근 수수료
     expect(feeFor(history, "ato", "부산3곳", "에스엔씨메이드")).toBe(0)
+  })
+})
+
+describe("담당자", () => {
+  const row = (client_id: string, contact_name: string | null) => ({
+    client_id,
+    dispatch_date: "2026-12-01",
+    origin: "가",
+    destination: "나",
+    freight_amount: 100000,
+    fee_amount: 0,
+    contact_name,
+    contact_phone: contact_name ? "010-1111-2222" : null,
+  })
+
+  it("대부분 담당자 없이 등록한 거래처는 없음 (조은물류)", () => {
+    const rows = [...Array(10)].map(() => row("jm", null)).concat([row("jm", "이광일")])
+    expect(contactPlan(rows, "jm")).toEqual({ mode: "none" })
+  })
+
+  it("담당자가 섞여 있으면 고르기 (아토무역)", () => {
+    expect(contactPlan([row("ato", "이재근"), row("ato", "이준호"), row("ato", "이재근")], "ato")).toEqual({
+      mode: "pick",
+    })
+  })
+
+  it("한 명이면 그 사람", () => {
+    expect(contactPlan([row("k", "이사님"), row("k", "이사님")], "k")).toEqual({
+      mode: "auto",
+      name: "이사님",
+      phone: "010-1111-2222",
+    })
   })
 })
 
