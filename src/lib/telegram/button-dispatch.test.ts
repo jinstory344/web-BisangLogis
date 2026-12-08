@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  clientRoutes,
+  feeFor,
+  guessClientByRoute,
+  hospitalMode,
+  joinHospitals,
+  rankClients,
+  splitHospitals,
+  type HistoryRow,
+} from "@/lib/telegram/dispatch-suggest"
+import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
+import { parseDispatchLines } from "@/lib/telegram/parse-dispatch"
+
+const today = "2026-12-08"
+
+describe("기사 문자 읽기", () => {
+  it("세 줄(이름·차량번호·연락처)", () => {
+    const d = parseDriverText(["김진승", "서울86바7754", "01098765432"], today)
+    expect(d).toMatchObject({
+      driverName: "김진승",
+      plateNo: "서울86바7754",
+      phone: "010-9876-5432",
+      origin: null,
+      driverAmount: null,
+    })
+  })
+
+  it("순서가 섞여도, 경로·운임까지", () => {
+    const d = parseDriverText(["010-9876-5432", "평택-이천", "김진승 기사", "86바 7754", "운임26만원"], today)
+    expect(d).toMatchObject({
+      driverName: "김진승",
+      plateNo: "86바7754",
+      phone: "010-9876-5432",
+      origin: "평택",
+      destination: "이천",
+      driverAmount: 260000,
+    })
+  })
+
+  it("한 줄에 섞여 있어도", () => {
+    const d = parseDriverText(["김진승 서울86바7754 010-9876-5432", "부산3곳 → 에스엔씨메이드", "20만"], today)
+    expect(d).toMatchObject({
+      driverName: "김진승",
+      plateNo: "서울86바7754",
+      origin: "부산3곳",
+      destination: "에스엔씨메이드",
+      driverAmount: 200000,
+    })
+  })
+
+  it("병원 여러 곳 경로", () => {
+    const d = parseDriverText(["홍길동", "경기12가3456", "피셔-칠곡경북대,부산대병원"], today)
+    expect(d?.origin).toBe("피셔")
+    expect(d?.destination).toBe("칠곡경북대,부산대병원")
+  })
+
+  it("차량번호가 없으면 기사 문자가 아님", () => {
+    expect(hasPlate("안녕하세요")).toBe(false)
+    expect(hasPlate("12월 1234")).toBe(false)
+    expect(hasPlate("300동 1204호")).toBe(false)
+    expect(hasPlate("총 25톤 1500")).toBe(false)
+    expect(hasPlate("경기 86 바 7754")).toBe(true)
+    expect(parseDriverText(["김진승", "010-9876-5432"], today)).toBeNull()
+  })
+})
+
+const history: HistoryRow[] = [
+  { client_id: "jo", dispatch_date: "2026-12-08", origin: "인천남동 조은푸드", destination: "동탄CJ 2센터", freight_amount: 300000, fee_amount: 40000 },
+  { client_id: "ato", dispatch_date: "2026-12-07", origin: "부산3곳", destination: "에스엔씨메이드", freight_amount: 200000, fee_amount: 0 },
+  { client_id: "wy", dispatch_date: "2026-12-07", origin: "피셔", destination: "영남대병원", freight_amount: 200000, fee_amount: 0 },
+  { client_id: "jo", dispatch_date: "2026-12-06", origin: "인천남동 조은푸드", destination: "평택컬리", freight_amount: 210000, fee_amount: 30000 },
+  { client_id: "wy", dispatch_date: "2026-12-04", origin: "피셔", destination: "칠곡경북대,영남대병원", freight_amount: 300000, fee_amount: 0 },
+  { client_id: "ato", dispatch_date: "2026-12-03", origin: "부산3곳", destination: "에스엔씨메이드", freight_amount: 220000, fee_amount: 0 },
+  { client_id: "wy", dispatch_date: "2026-12-03", origin: "피셔", destination: "칠곡경북대,영남대,부산대병원", freight_amount: 550000, fee_amount: 0 },
+  { client_id: "ato", dispatch_date: "2026-12-01", origin: "부산서구", destination: "인천쿠팡17센터", freight_amount: 420000, fee_amount: 0 },
+  { client_id: "wy", dispatch_date: "2026-11-19", origin: "피셔", destination: "전북대,화순전남대병원(+리턴)", freight_amount: 450000, fee_amount: 0 },
+]
+
+describe("버튼 후보", () => {
+  it("거래처는 많이 배차한 순", () => {
+    expect(rankClients(history)).toEqual(["wy", "ato", "jo"])
+  })
+
+  it("거래처 경로는 자주 간 것 먼저, 운임은 가장 최근", () => {
+    const routes = clientRoutes(history, "ato")
+    expect(routes[0]).toMatchObject({ origin: "부산3곳", destination: "에스엔씨메이드", freight: 200000, count: 2 })
+    expect(routes[1].destination).toBe("인천쿠팡17센터")
+  })
+
+  it("경로로 거래처 찾기 (띄어쓰기 무시)", () => {
+    expect(guessClientByRoute(history, "부산3곳", "에스엔씨 메이드")).toBe("ato")
+    expect(guessClientByRoute(history, "평택", "이천")).toBeNull()
+  })
+
+  it("수수료: 같은 경로의 지난 수수료, 없는 거래처는 0", () => {
+    expect(feeFor(history, "jo", "인천남동 조은푸드", "동탄CJ 2센터")).toBe(40000)
+    expect(feeFor(history, "jo", "인천남동 조은푸드", "김포컬리")).toBe(40000) // 처음 가는 경로 → 최근 수수료
+    expect(feeFor(history, "ato", "부산3곳", "에스엔씨메이드")).toBe(0)
+  })
+})
+
+describe("병원 골라 담기", () => {
+  it("병원 이름 나누기", () => {
+    expect(splitHospitals("칠곡경북대,영남대,부산대병원")).toEqual(["칠곡경북대", "영남대", "부산대"])
+    expect(splitHospitals("전북대,화순전남대병원(+리턴)")).toEqual(["전북대", "화순전남대"])
+  })
+
+  it("우영처럼 하차지가 병원이면 병원 모드, 상차지는 피셔", () => {
+    const mode = hospitalMode(history, "wy")
+    expect(mode?.origin).toBe("피셔")
+    expect(mode?.hospitals.slice(0, 2)).toEqual(["영남대", "칠곡경북대"])
+    expect(hospitalMode(history, "ato")).toBeNull()
+  })
+
+  it("끝에만 병원", () => {
+    expect(joinHospitals(["칠곡경북대", "부산대"])).toBe("칠곡경북대,부산대병원")
+  })
+})
+
+describe("ㅂㅊ 입력 보강", () => {
+  it("한글 사이 '-'만 경로로 나눔", () => {
+    const r = parseDispatchLines(["부산 e-마트", "33만", "아토무역"], {
+      today,
+      clients: [{ id: "c-ato", name: "아토무역" }],
+      vehicles: [],
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  it("차량 줄 번호는 따로 쓴 번호가 덮지 않음", () => {
+    const r = parseDispatchLines(["평택", "이천", "아토무역", "서울86바7754 김진승 010-9876-5432", "010-5555-6666"], {
+      today,
+      clients: [{ id: "c-ato", name: "아토무역" }],
+      vehicles: [],
+    })
+    expect(r.ok && r.value.driver_phone_snapshot).toBe("010-9876-5432")
+  })
+
+  const ctx = {
+    today,
+    clients: [{ id: "c-ato", name: "아토무역" }],
+    vehicles: [] as { id: string; plate_no: string; driver_name: string; driver_phone: string | null }[],
+  }
+
+  it("한 줄 경로와 전화번호만 있는 줄", () => {
+    const r = parseDispatchLines(["평택-이천", "33만", "아토무역", "서울86바7754 김진승", "010-9876-5432"], ctx)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.value.origin).toBe("평택")
+    expect(r.value.destination).toBe("이천")
+    expect(r.value.driver_phone_snapshot).toBe("010-9876-5432")
+  })
+})

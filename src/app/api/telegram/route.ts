@@ -2,13 +2,10 @@ import { insertExpenseWithInstallments, softDeleteExpense } from "@/lib/expense-
 import { revalidatePath } from "next/cache"
 import { NextResponse } from "next/server"
 
-import { recordAuditLog } from "@/lib/audit/log"
 import { getTodayInSeoul } from "@/lib/date"
 import { formatKRW, isVatExemptForPayment } from "@/lib/money"
-import { CARGO_BOX_TYPE_LABELS } from "@/lib/constants/cargo-box-type"
 import { sortCardNames } from "@/lib/constants/expense-cards"
 import { formatLiters } from "@/lib/fuel"
-import { DROPOFF_TYPE_LABELS } from "@/lib/constants/dropoff-type"
 import {
   EXPENSE_PAYMENT_METHOD_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -21,7 +18,10 @@ import {
   safeEqual,
   webhookSecret,
 } from "@/lib/telegram/bot"
+import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/telegram/dispatch-draft"
+import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
 import { parseDispatchLines } from "@/lib/telegram/parse-dispatch"
+import { saveDispatch, sendMemoBody } from "@/lib/telegram/save-dispatch"
 import { parseExpenseLines } from "@/lib/telegram/parse-expense"
 import { detectKind, normalizeLeadingDate, parseSaleLines, type ParsedSale } from "@/lib/telegram/parse-sale"
 
@@ -29,6 +29,12 @@ export const dynamic = "force-dynamic"
 
 const HELP = [
   "첫 줄에 종류(매출·지출·배차, 줄여서 매·지·배 또는 ㅁㅊ·ㅈㅊ·ㅂㅊ), 다음 줄부터 한 줄에 하나씩 써 주세요.",
+  "",
+  "🚚 기사 문자를 그대로 붙여넣으면 버튼 배차:",
+  "이름 · 차량번호 · 연락처 (경로·운임은 있으면 같이)",
+  "→ 거래처 → 경로(병원은 골라 담기) → 날짜 버튼을 누르면 등록",
+  "· 기사 문자의 운임 = 기사 운임, 수수료 있는 거래처는 지난 수수료를 더해 청구 운임으로",
+  "· 등록되면 거래처에 보낼 글과 기사에게 보낼 글(배차메모)이 바로 와요",
   "",
   "🎤 말로 한 줄에 넣어도 돼요 (키보드 마이크):",
   "매출 평택에서 이천까지 15만 원 현금",
@@ -95,9 +101,6 @@ function shortDate(date: string): string {
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`
 }
 
-function won(n: number): string {
-  return n.toLocaleString("ko-KR")
-}
 
 function cancelButton(table: CancelTable, id: string) {
   return { reply_markup: { inline_keyboard: [[{ text: "취소", callback_data: `cancel:${table}:${id}` }]] } }
@@ -293,86 +296,14 @@ async function handleDispatch(chatId: number, lines: string[]) {
     vehicles: vehiclesRes.data,
     recentClientIds: (recentRes.data ?? []).map((r) => r.client_id).filter((id): id is string => !!id),
   })
-  if (!parsed.ok) return askAgain(chatId, parsed.error)
-  const d = parsed.value
-
-  // 차량 정보에 없는 차량이면 번호·차주·연락처만 목록에 추가한다(차주 이름이 있어야 차량을 등록할 수 있다).
-  let addedVehicle = false
-  if (!d.vehicle_id && d.plate_no_snapshot && d.driver_name_snapshot) {
-    const vehicleValues = {
-      plate_no: d.plate_no_snapshot,
-      driver_name: d.driver_name_snapshot,
-      driver_phone: d.driver_phone_snapshot,
-      // 차종·파렛수는 이 배차의 물량 정보라 차량 정보에는 넣지 않는다(사용자 요청)
-    }
-    const { data: vehicle, error: vehicleError } = await supabase
-      .from("vehicles")
-      .insert(vehicleValues)
-      .select("id")
-      .single()
-    if (vehicle) {
-      await recordAuditLog(supabase, {
-        tableName: "vehicles",
-        recordId: vehicle.id,
-        action: "CREATE",
-        afterData: vehicleValues,
-      })
-      d.vehicle_id = vehicle.id
-      addedVehicle = true
-      revalidatePath("/vehicles")
-    } else {
-      // 같은 번호가 휴지통에 있는 경우 등 — 배차는 차량 연결 없이 그대로 저장한다
-      console.error("telegram vehicle insert failed", vehicleError)
-    }
+  if (!parsed.ok) {
+    // ㅂㅊ 입력은 그대로 다시 묻는다(금액 뜻이 달라서 버튼 배차로 넘기지 않음). 기사 문자만이면 안내
+    const tip = parsed.error.startsWith("거래처를 못 찾았어요") && hasPlate(lines.join("\n"))
+      ? "\n\n💡 거래처를 버튼으로 고르려면 'ㅂㅊ' 없이 기사 문자만 붙여넣어 주세요."
+      : ""
+    return askAgain(chatId, parsed.error + tip)
   }
-
-  const { data: id, error } = await supabase.rpc("create_dispatch", {
-    p_dispatch_date: d.dispatch_date,
-    p_client_id: d.client_id,
-    p_origin: d.origin,
-    p_destination: d.destination,
-    p_dropoff_type: d.dropoff_type,
-    p_pallet_count: d.pallet_count,
-    p_weight_ton: d.weight_ton,
-    p_vehicle_id: d.vehicle_id,
-    p_plate_no_snapshot: d.plate_no_snapshot,
-    p_driver_name_snapshot: d.driver_name_snapshot,
-    p_driver_phone_snapshot: d.driver_phone_snapshot,
-    p_contact_name: d.contact_name,
-    p_contact_phone: d.contact_phone,
-    p_memo: d.memo,
-    p_cargo_box_type: d.cargo_box_type,
-    p_cargo_note: d.cargo_note,
-    p_freight_amount: d.freight_amount,
-    p_fee_amount: d.fee_amount,
-  })
-  if (error || !id) {
-    await sendText(chatId, `⚠️ 저장하지 못했어요: ${error?.message ?? "알 수 없는 오류"}`)
-    return
-  }
-  refreshApp("dispatches")
-
-  const carSpec = [
-    d.cargo_box_type ? CARGO_BOX_TYPE_LABELS[d.cargo_box_type] : null,
-    d.pallet_count !== null ? `${d.pallet_count}파레트` : null,
-  ].filter(Boolean)
-  const cargo = [d.cargo_note, d.weight_ton !== null ? `${d.weight_ton}톤` : null].filter(Boolean)
-  const vehicle = [d.plate_no_snapshot, d.driver_name_snapshot, d.driver_phone_snapshot].filter(Boolean)
-  const text = [
-    `✅ 배차 등록 (${shortDate(d.dispatch_date)} · ${DROPOFF_TYPE_LABELS[d.dropoff_type]})`,
-    `${d.origin} → ${d.destination}`,
-    `거래처: ${[d.client_name, d.contact_name, d.contact_phone].filter(Boolean).join(" · ")}`,
-    `운임 ${d.freight_amount !== null ? `${won(d.freight_amount)}원` : "-"}${d.fee_amount ? ` · 수수료 ${won(d.fee_amount)}원` : ""}`,
-    vehicle.length > 0
-      ? `차량: ${vehicle.join(" ")}${addedVehicle ? " (차량 정보에 새로 추가)" : d.vehicle_id ? "" : " (차량 정보에는 없음)"}`
-      : null,
-    carSpec.length > 0 ? `차종: ${carSpec.join(" · ")}` : null,
-    cargo.length > 0 ? `물량: ${cargo.join(" · ")}` : null,
-    d.memo ? `비고: ${d.memo}` : null,
-  ]
-    .filter((line) => line !== null)
-    .join("\n")
-  await sendText(chatId, text, cancelButton("dispatches", id))
+  await saveDispatch(chatId, parsed.value)
 }
 
 /**
@@ -459,7 +390,16 @@ export async function POST(request: Request) {
     }
 
     if (update.callback_query) {
-      await handleCancel(update.callback_query)
+      const query = update.callback_query
+      const data = query.data ?? ""
+      if (data.startsWith("dm:")) {
+        await sendMemoBody(chatId, data.slice(3))
+        await callTelegram("answerCallbackQuery", { callback_query_id: query.id })
+      } else if (data.startsWith("d")) {
+        await handleDraftCallback(chatId, query)
+      } else {
+        await handleCancel(query)
+      }
       return NextResponse.json({ ok: true })
     }
 
@@ -482,6 +422,13 @@ export async function POST(request: Request) {
       await handleExpense(chatId, body)
     } else if (kind === "dispatch") {
       await handleDispatch(chatId, body)
+    } else if (kind === null && hasPlate(lines.join("\n"))) {
+      // 기사가 보낸 문자(이름·차량번호·연락처·경로·운임)를 그대로 붙여넣음 → 버튼으로 거래처·경로·날짜
+      const driver = parseDriverText(lines, getTodayInSeoul())
+      if (driver) await startDispatchDraft(chatId, driver)
+      else await sendText(chatId, HELP)
+    } else if (kind === null && (await handleDraftText(chatId, lines))) {
+      // 버튼 배차가 경로·운임을 기다리던 중
     } else {
       await sendText(chatId, HELP)
     }

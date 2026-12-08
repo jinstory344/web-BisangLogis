@@ -325,6 +325,15 @@ export type CarServiceHistoryRow = BaseColumns & {
   sort_order: number
 }
 
+/** 텔레그램 봇 "버튼 배차"의 진행 중 상태(서버 전용, 임시). data 모양은 lib/telegram/dispatch-draft.ts */
+export type TelegramDispatchDraftRow = {
+  id: number
+  chat_id: number
+  data: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
 type TableDef<Row> = {
   Row: Row
   Insert: Partial<Row>
@@ -356,6 +365,7 @@ export type Database = {
       purchase_invoices: TableDef<PurchaseInvoiceRow>
       audit_logs: TableDef<AuditLogRow>
       settings: TableDef<SettingsRow>
+      telegram_dispatch_drafts: TableDef<TelegramDispatchDraftRow>
     }
     Views: Record<string, never>
     Functions: {

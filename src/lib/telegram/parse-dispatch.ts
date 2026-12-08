@@ -10,6 +10,7 @@ import {
   type ClientOption,
   type ParseResult,
 } from "@/lib/telegram/parse-sale"
+import { ROUTE_SPLIT } from "@/lib/telegram/driver-text"
 import { isSpokenLine, splitSpoken } from "@/lib/telegram/spoken"
 
 // 물량·무게 읽기는 매출과 같이 쓴다(매출 파일에 있음). 예전처럼 여기서도 꺼내 쓸 수 있게.
@@ -169,6 +170,8 @@ export function parseDispatchLines(
   let load: string | null = null
   let weight: number | null = null
   const places: string[] = []
+  let loosePhone: string | null = null
+  let vehicleLinePhone = false
 
   for (const raw of lines) {
     const line = raw.trim()
@@ -229,6 +232,7 @@ export function parseDispatchLines(
       const plateNo: string = plate.plateNo
       const name: string | null = plate.name
       const phone: string | null = plate.phone
+      vehicleLinePhone = phone !== null
       const known: VehicleOption | undefined = findVehicle(ctx.vehicles, plateNo)
       vehicle = {
         vehicle_id: known?.id ?? null,
@@ -236,6 +240,13 @@ export function parseDispatchLines(
         driver_name_snapshot: name ?? known?.driver_name ?? null,
         driver_phone_snapshot: phone ?? known?.driver_phone ?? null,
       }
+      continue
+    }
+
+    // 전화번호만 있는 줄(기사 문자를 붙여넣은 경우) → 차주 연락처
+    const onlyPhone = line.match(PHONE)
+    if (onlyPhone && line.replace(PHONE, "").replace(/[\s:：]|연락처|전화번?호?|핸드폰/g, "") === "") {
+      loosePhone ??= onlyPhone[1]
       continue
     }
 
@@ -250,6 +261,7 @@ export function parseDispatchLines(
         }
         if (same.length === 1) {
           const known = same[0]
+          vehicleLinePhone = typedPhone !== null
           vehicle = {
             vehicle_id: known.id,
             plate_no_snapshot: known.plate_no,
@@ -282,6 +294,13 @@ export function parseDispatchLines(
   if (!client) {
     return { ok: false, error: "거래처를 못 찾았어요. 앱에 등록된 거래처 이름으로 써 주세요. 예: 아토무역 이재근" }
   }
+  // "평택-이천"처럼 한 줄에 쓴 경로
+  if (places.length === 1) {
+    const parts = places[0].split(ROUTE_SPLIT).map((p) => p.trim()).filter(Boolean)
+    if (parts.length === 2) places.splice(0, 1, parts[0], parts[1])
+  }
+  // 따로 쓴 번호는 차량 줄에 번호가 없을 때만 차주 연락처로 (등록된 차량 번호보다는 우선)
+  if (vehicle && loosePhone && !vehicleLinePhone) vehicle.driver_phone_snapshot = loosePhone
   if (places.length < 2) {
     return { ok: false, error: "상차지와 하차지를 한 줄씩 써 주세요. 예:\n부산2곳\n현대그린" }
   }

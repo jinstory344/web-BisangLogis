@@ -1,0 +1,145 @@
+/**
+ * 버튼 배차에서 보여 줄 후보를 지난 배차 기록으로 만든다(순수 함수 — 테스트 가능).
+ * 거래처마다 경로가 정해져 있어서 거래처를 먼저 고르고, 그 거래처의 경로를 띄운다.
+ */
+
+export type HistoryRow = {
+  client_id: string | null
+  dispatch_date: string
+  origin: string
+  destination: string
+  freight_amount: number | null
+  fee_amount: number
+}
+
+export type RouteOption = {
+  origin: string
+  destination: string
+  /** 지난번 청구 운임 */
+  freight: number | null
+  /** 지난번 수수료 */
+  fee: number
+  count: number
+}
+
+const key = (text: string) => text.replace(/[\s,·]/g, "").toLowerCase()
+
+export function routeKey(origin: string, destination: string): string {
+  return `${key(origin)}→${key(destination)}`
+}
+
+/** 최근에 많이 배차한 거래처 순서 (같으면 더 최근) */
+export function rankClients(history: HistoryRow[], limit = 10): string[] {
+  const stats = new Map<string, { count: number; last: string }>()
+  for (const row of history) {
+    if (!row.client_id) continue
+    const s = stats.get(row.client_id) ?? { count: 0, last: "" }
+    s.count += 1
+    if (row.dispatch_date > s.last) s.last = row.dispatch_date
+    stats.set(row.client_id, s)
+  }
+  return [...stats.entries()]
+    .sort((a, b) => b[1].count - a[1].count || b[1].last.localeCompare(a[1].last))
+    .slice(0, limit)
+    .map(([id]) => id)
+}
+
+/**
+ * 한 거래처의 경로 후보. 자주 쓴 것 먼저, 같으면 최근. 운임·수수료는 가장 최근 값.
+ * history는 최근 것이 앞에 오도록 정렬돼 있어야 한다.
+ */
+export function clientRoutes(history: HistoryRow[], clientId: string, limit = 8): RouteOption[] {
+  const map = new Map<string, RouteOption & { last: string }>()
+  for (const row of history) {
+    if (row.client_id !== clientId) continue
+    const k = routeKey(row.origin, row.destination)
+    const found = map.get(k)
+    if (found) {
+      found.count += 1
+      continue
+    }
+    map.set(k, {
+      origin: row.origin,
+      destination: row.destination,
+      freight: row.freight_amount,
+      fee: row.fee_amount,
+      count: 1,
+      last: row.dispatch_date,
+    })
+  }
+  return [...map.values()]
+    .sort((a, b) => b.count - a.count || b.last.localeCompare(a.last))
+    .slice(0, limit)
+    .map(({ last: _last, ...route }) => route)
+}
+
+/** 경로가 정확히 같은 지난 배차의 거래처가 한 곳뿐이면 그 거래처 */
+export function guessClientByRoute(history: HistoryRow[], origin: string, destination: string): string | null {
+  const k = routeKey(origin, destination)
+  const ids = new Set(
+    history.filter((r) => r.client_id && routeKey(r.origin, r.destination) === k).map((r) => r.client_id as string)
+  )
+  return ids.size === 1 ? [...ids][0] : null
+}
+
+/**
+ * 수수료 자동: 같은 거래처·같은 경로의 가장 최근 수수료.
+ * 처음 가는 경로면 그 거래처 최근 배차 대부분에 수수료가 있을 때만 가장 최근 수수료, 아니면 0.
+ */
+export function feeFor(history: HistoryRow[], clientId: string, origin: string, destination: string): number {
+  const k = routeKey(origin, destination)
+  const mine = history.filter((r) => r.client_id === clientId)
+  const same = mine.find((r) => routeKey(r.origin, r.destination) === k)
+  if (same) return same.fee_amount
+  const recent = mine.slice(0, 10)
+  const withFee = recent.filter((r) => r.fee_amount > 0)
+  return recent.length > 0 && withFee.length * 2 > recent.length ? withFee[0].fee_amount : 0
+}
+
+// ───────── 병원 골라 담기 (우영로지스처럼 하차지가 여러 병원) ─────────
+
+const HOSPITAL = /병원/
+
+/** "칠곡경북대,영남대병원(+리턴)" → ["칠곡경북대", "영남대"] */
+export function splitHospitals(destination: string): string[] {
+  return destination
+    .replace(/\([^)]*\)/g, "")
+    .split(/[,，]/)
+    .map((name) => name.trim().replace(/병원$/, "").trim())
+    .filter((name) => name.length >= 2)
+}
+
+export type HospitalMode = { origin: string; hospitals: string[] }
+
+/**
+ * 그 거래처 최근 하차지의 절반 넘게 "병원"이 들어 있으면 병원 골라 담기로.
+ * 상차지는 가장 많이 쓴 곳(예: 피셔), 병원은 많이 간 순.
+ */
+export function hospitalMode(history: HistoryRow[], clientId: string, limit = 24): HospitalMode | null {
+  const mine = history.filter((r) => r.client_id === clientId)
+  if (mine.length === 0) return null
+  const withHospital = mine.filter((r) => HOSPITAL.test(r.destination))
+  if (withHospital.length * 2 <= mine.length) return null
+
+  const origins = new Map<string, number>()
+  const hospitals = new Map<string, { count: number; first: number }>()
+  withHospital.forEach((row, index) => {
+    origins.set(row.origin, (origins.get(row.origin) ?? 0) + 1)
+    for (const name of splitHospitals(row.destination)) {
+      const h = hospitals.get(name) ?? { count: 0, first: index }
+      h.count += 1
+      hospitals.set(name, h)
+    }
+  })
+  const origin = [...origins.entries()].sort((a, b) => b[1] - a[1])[0][0]
+  const names = [...hospitals.entries()]
+    .sort((a, b) => b[1].count - a[1].count || a[1].first - b[1].first)
+    .slice(0, limit)
+    .map(([name]) => name)
+  return { origin, hospitals: names }
+}
+
+/** 고른 순서대로 "칠곡경북대,부산대병원" — 끝에만 "병원" */
+export function joinHospitals(names: string[]): string {
+  return names.length === 0 ? "" : `${names.join(",")}병원`
+}
