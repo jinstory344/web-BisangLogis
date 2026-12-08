@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest"
 import {
   clientOrigins,
   contactPlan,
+  parseContactText,
+  rankContacts,
   clientRoutes,
   feeFor,
   guessClientByRoute,
@@ -151,6 +153,27 @@ describe("담당자", () => {
     expect(contactPlan([row("ato", "이재근"), row("ato", "이준호"), row("ato", "이재근")], "ato")).toEqual({
       mode: "pick",
     })
+  })
+
+  it("담당자 버튼: 최근에 자주 쓴 순, 등록만 된 담당자는 뒤에", () => {
+    const rows = [row("ato", "새담당"), row("ato", "이재근"), row("ato", "이준호"), row("ato", "이재근")]
+    const registered = [
+      { name: "이준호", phone: "010-0000-0001" },
+      { name: "홍진규", phone: "010-0000-0003" },
+    ]
+    expect(rankContacts(rows, "ato", registered)).toEqual([
+      { name: "이재근", phone: "010-1111-2222" },
+      { name: "새담당", phone: "010-1111-2222" },
+      { name: "이준호", phone: "010-0000-0001" },
+      { name: "홍진규", phone: "010-0000-0003" },
+    ])
+  })
+
+  it("담당자 이름 입력", () => {
+    expect(parseContactText("홍길동")).toEqual({ name: "홍길동", phone: null })
+    expect(parseContactText("홍길동 01012345678")).toEqual({ name: "홍길동", phone: "010-1234-5678" })
+    expect(parseContactText("담당 김과장")).toEqual({ name: "김과장", phone: null })
+    expect(parseContactText("12345")).toBeNull()
   })
 
   it("한 명이면 그 사람", () => {

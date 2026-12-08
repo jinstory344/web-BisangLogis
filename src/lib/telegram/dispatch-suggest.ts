@@ -118,6 +118,62 @@ export function contactPlan(history: HistoryRow[], clientId: string): ContactPla
   return { mode: "auto", name: named[0].contact_name as string, phone: named[0].contact_phone ?? null }
 }
 
+export type ContactOption = { name: string; phone: string | null }
+
+/**
+ * 담당자 버튼 순서: 그 거래처 최근 배차에 자주 쓴 담당자 먼저(같으면 더 최근),
+ * 이어서 거래처 정보에 등록만 된 담당자. 봇에서 이름을 적어 등록한 담당자도 배차 기록에 남으니 다음부터 여기 뜬다.
+ * 번호는 거래처 정보의 번호, 없으면 배차에 적힌 가장 최근 번호.
+ */
+export function rankContacts(
+  history: HistoryRow[],
+  clientId: string,
+  registered: ContactOption[],
+  limit = 9
+): ContactOption[] {
+  const norm = (v: string) => v.replace(/\s/g, "")
+  const stats = new Map<string, { name: string; phone: string | null; count: number; first: number }>()
+  history.slice(0, 200).forEach((row, index) => {
+    if (row.client_id !== clientId || !row.contact_name) return
+    const k = norm(row.contact_name)
+    const s = stats.get(k)
+    if (s) {
+      s.count += 1
+      s.phone ??= row.contact_phone ?? null
+    } else {
+      stats.set(k, { name: row.contact_name, phone: row.contact_phone ?? null, count: 1, first: index })
+    }
+  })
+  const used = [...stats.values()].sort((a, b) => b.count - a.count || a.first - b.first)
+  const out: ContactOption[] = used.map((s) => ({
+    name: s.name,
+    phone: registered.find((r) => norm(r.name) === norm(s.name))?.phone ?? s.phone,
+  }))
+  for (const r of registered) {
+    if (!out.some((o) => norm(o.name) === norm(r.name))) out.push({ name: r.name, phone: r.phone })
+  }
+  return out.slice(0, limit)
+}
+
+/** 담당자 이름 입력: "홍길동" 또는 "홍길동 010-1234-5678" */
+export function parseContactText(text: string): ContactOption | null {
+  const phoneMatch = text.match(/01\d[-\s.]?\d{3,4}[-\s.]?\d{4}/)
+  let phone: string | null = null
+  if (phoneMatch) {
+    const digits = phoneMatch[0].replace(/\D/g, "")
+    phone =
+      digits.length === 11
+        ? `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`
+        : `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`
+  }
+  const name = (phoneMatch ? text.replace(phoneMatch[0], " ") : text)
+    .replace(/^담당자?[:：]?\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (!name || name.length > 20 || /^\d+$/.test(name)) return null
+  return { name, phone }
+}
+
 /** 같은 거래처·같은 경로의 지난 기사 운임(청구 운임 − 수수료), 최근 것부터 겹치지 않게 */
 export function routeDriverAmounts(
   history: HistoryRow[],

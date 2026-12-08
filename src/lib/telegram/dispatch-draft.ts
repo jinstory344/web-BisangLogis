@@ -7,6 +7,8 @@ import { callTelegram } from "@/lib/telegram/bot"
 import {
   clientOrigins,
   contactPlan,
+  parseContactText,
+  rankContacts,
   feeFor,
   guessClientByRoute,
   hospitalMode,
@@ -266,7 +268,9 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
     }
     case "contact":
       return {
-        text: [...head, "", "담당자를 골라 주세요."].join("\n"),
+        text: [...head, "", "담당자를 고르거나 이름을 보내 주세요. (예: 홍길동, 번호까지: 홍길동 010-1234-5678)"].join(
+          "\n"
+        ),
         keyboard: [
           ...rows(
             (d.contacts ?? []).map((c, i) => ({ text: c.name, callback_data: `dn:${id}:${i}` })),
@@ -417,16 +421,8 @@ function applyContactPlan(d: DraftData, history: HistoryRow[]) {
   d.contactChosen = false
   d.contactName = plan.mode === "auto" ? plan.name : null
   d.contactPhone = plan.mode === "auto" ? plan.phone : null
-  if (plan.mode === "pick" && (d.contacts ?? []).length === 0) {
-    // 거래처 담당자 목록이 없으면 지난 배차에 쓴 담당자들로
-    const seen = new Map<string, string | null>()
-    for (const r of history) {
-      if (r.client_id === d.clientId && r.contact_name && !seen.has(r.contact_name)) {
-        seen.set(r.contact_name, r.contact_phone ?? null)
-      }
-    }
-    d.contacts = [...seen.entries()].slice(0, 9).map(([name, phone]) => ({ name, phone }))
-  }
+  // 버튼 순서: 최근 배차에 자주 쓴 담당자 먼저, 이어서 거래처 정보에만 있는 담당자
+  if (plan.mode === "pick") d.contacts = rankContacts(history, d.clientId, d.contacts ?? [])
 }
 
 /** 운임 다음: 담당자를 골라야 하는 거래처면 담당자, 아니면 날짜 */
@@ -834,7 +830,12 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
   // 가장 최근 초안이 글을 기다리는 중일 때만 (예전 초안이 가져가지 않게)
   const row = rowsFound?.[0]
   const waiting = row ? (row.data as unknown as DraftData).step : null
-  if (!row || (waiting !== "await_route" && waiting !== "await_dest" && waiting !== "amount")) return false
+  if (
+    !row ||
+    (waiting !== "await_route" && waiting !== "await_dest" && waiting !== "amount" && waiting !== "contact")
+  ) {
+    return false
+  }
   const d = row.data as unknown as DraftData
   d.amounts ??= []
 
@@ -852,6 +853,21 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
       return true
     }
     setAmount(d, amount)
+  } else if (d.step === "contact") {
+    // 담당자 이름을 적어 보냄 → 이 배차의 담당자로(배차 기록에 남아 다음부터 버튼으로 뜬다)
+    const typed = parseContactText(lines.join(" "))
+    if (!typed) {
+      await callTelegram("sendMessage", {
+        chat_id: chatId,
+        text: "❓ 담당자 이름을 못 읽었어요. 예: 홍길동 (번호까지: 홍길동 010-1234-5678)",
+      })
+      return true
+    }
+    const known = (d.contacts ?? []).find((c) => c.name.replace(/\s/g, "") === typed.name.replace(/\s/g, ""))
+    d.contactName = typed.name
+    d.contactPhone = typed.phone ?? known?.phone ?? null
+    d.contactChosen = true
+    d.step = "date"
   } else if (d.step === "await_dest") {
     d.destination = lines.join(" ")
     afterRoute(d, await loadHistory(supabase, d.clientId))
