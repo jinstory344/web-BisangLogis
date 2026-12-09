@@ -15,9 +15,7 @@ export function formatManwon(amount: number): string {
 function cargoLine(dispatch: DispatchRow): string {
   const ton = dispatch.weight_ton ? ` ${dispatch.weight_ton}톤` : ""
   if (dispatch.cargo_note) return `${dispatch.cargo_note}${ton}`.trim()
-  const box = dispatch.cargo_box_type
-    ? CARGO_BOX_TYPE_LABELS[dispatch.cargo_box_type].replace(/탑$/, "") || "탑"
-    : ""
+  const box = dispatch.cargo_box_type ? CARGO_BOX_TYPE_LABELS[dispatch.cargo_box_type].replace(/탑$/, "") || "탑" : ""
   const pallet = dispatch.pallet_count ? `${dispatch.pallet_count}p` : ""
   return `${box}${pallet}${ton}`.trim()
 }
@@ -32,7 +30,9 @@ export function buildDispatchInfo(dispatch: DispatchRow): string {
   const lines = [
     `[${m}월 ${d}일 ${weekday}요일]`,
     // 상차 시간: 날짜 바로 아래 "09시"
-    dispatch.load_hour != null ? `${String(dispatch.load_hour).padStart(2, "0")}시` : "",
+    dispatch.load_hour != null
+      ? `${String(dispatch.load_hour).padStart(2, "0")}시${dispatch.load_minute ? ` ${String(dispatch.load_minute).padStart(2, "0")}분` : ""}`
+      : "",
     `${dispatch.origin} - ${dispatch.destination}`,
     cargoLine(dispatch),
     dispatch.plate_no_snapshot?.trim(),
@@ -59,8 +59,7 @@ export function matchRouteMemo(
   let best: { id: string; score: number } | null = null
   for (const memo of memos) {
     const t = squash(memo.title)
-    const score =
-      (d && t.includes(d) ? 2 : 0) + (o && t.includes(o) ? 1 : 0) + (memo.client_id ? 0.5 : 0)
+    const score = (d && t.includes(d) ? 2 : 0) + (o && t.includes(o) ? 1 : 0) + (memo.client_id ? 0.5 : 0)
     if (score >= 2 && (!best || score > best.score)) best = { id: memo.id, score }
   }
   return best?.id ?? null
@@ -73,14 +72,10 @@ export function smsHref(phone: string | null | undefined, body: string, isIOS: b
 }
 
 /** 메모 정렬: 고정(★) 먼저, 그다음 정한 순서(sort_order 작은 것 위), 같으면 최근에 만든 순 */
-export function sortMemos<T extends Pick<MemoRow, "pinned" | "sort_order" | "created_at">>(
-  memos: readonly T[]
-): T[] {
+export function sortMemos<T extends Pick<MemoRow, "pinned" | "sort_order" | "created_at">>(memos: readonly T[]): T[] {
   return [...memos].sort(
     (a, b) =>
-      Number(b.pinned) - Number(a.pinned) ||
-      a.sort_order - b.sort_order ||
-      b.created_at.localeCompare(a.created_at)
+      Number(b.pinned) - Number(a.pinned) || a.sort_order - b.sort_order || b.created_at.localeCompare(a.created_at)
   )
 }
 

@@ -124,6 +124,7 @@ const baseRow: DispatchRow = {
   cargo_box_type: "WING",
   cargo_note: "냉동3p",
   load_hour: null,
+  load_minute: null,
   vehicle_id: "44444444-4444-4444-4444-444444444444",
   plate_no_snapshot: "서울12가3456",
   driver_name_snapshot: "김기사",

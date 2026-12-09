@@ -104,6 +104,7 @@ export type DispatchRow = BaseColumns & {
   cargo_note: string | null
   /** 상차 시간(0~23시, null = 표기 안함). 거래처에 보낼 글의 날짜 아래 "09시" */
   load_hour: number | null
+  load_minute: number | null
   vehicle_id: string | null
   plate_no_snapshot: string | null
   driver_name_snapshot: string | null

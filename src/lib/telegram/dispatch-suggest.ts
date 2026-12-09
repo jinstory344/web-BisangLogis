@@ -14,6 +14,7 @@ export type HistoryRow = {
   contact_phone?: string | null
   /** 상차 시간(0~23) */
   load_hour?: number | null
+  load_minute?: number | null
   cargo_note?: string | null
   created_at?: string
 }
@@ -51,6 +52,51 @@ export function topHours(history: HistoryRow[], clientId: string): number[] {
 /** 9 → "09시" */
 export function hourLabel(hour: number): string {
   return `${String(hour).padStart(2, "0")}시`
+}
+
+/** (9, 30) → "09시 30분", (9, 0) → "09시" */
+export function timeLabel(hour: number, minute?: number | null): string {
+  return minute ? `${hourLabel(hour)} ${String(minute).padStart(2, "0")}분` : hourLabel(hour)
+}
+
+/** 거래처에서 많이 쓴 상차 시각 2개(하루 중 분: 9시 30분 = 570). 없으면 07시·18시 */
+export function topTimes(history: HistoryRow[], clientId: string): number[] {
+  const count = new Map<number, number>()
+  for (const r of history) {
+    if (r.client_id !== clientId || r.load_hour === null || r.load_hour === undefined) continue
+    const t = r.load_hour * 60 + (r.load_minute ?? 0)
+    count.set(t, (count.get(t) ?? 0) + 1)
+  }
+  const out = [...count.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .map(([t]) => t)
+    .slice(0, 2)
+  for (const t of [7 * 60, 18 * 60]) if (out.length < 2 && !out.includes(t)) out.push(t)
+  return out.sort((a, b) => a - b)
+}
+
+/**
+ * 적어 보낸 상차 시각 → 하루 중 분. "9:30" "09:30" "0930" "930" "9시30분" "9시 반" "9시" "9" → 570 등.
+ * 못 읽으면 null.
+ */
+export function parseTimeText(text: string): number | null {
+  const t = text.replace(/\s+/g, "").replace(/분$/, "")
+  let h: number
+  let m = 0
+  let match: RegExpMatchArray | null
+  if ((match = t.match(/^(\d{1,2})[:.;시](\d{1,2}|반)?$/))) {
+    h = Number(match[1])
+    m = match[2] === "반" ? 30 : Number(match[2] ?? 0)
+  } else if ((match = t.match(/^(\d{1,4})$/))) {
+    const digits = match[1]
+    if (digits.length <= 2) h = Number(digits)
+    else {
+      h = Number(digits.slice(0, -2))
+      m = Number(digits.slice(-2))
+    }
+  } else return null
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null
+  return h * 60 + m
 }
 
 export type RouteOption = {

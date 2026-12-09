@@ -86,6 +86,11 @@ export async function saveDispatch(chatId: number, d: ParsedDispatch): Promise<s
     })
     return null
   }
+  if (d.load_hour != null && d.load_minute) {
+    // 분은 함수 밖 칸이라 따로 적는다(거래처 글을 만들기 전에)
+    const { error: minuteError } = await supabase.from("dispatches").update({ load_minute: d.load_minute }).eq("id", id)
+    if (minuteError) console.error("telegram load_minute update failed", minuteError)
+  }
   revalidatePath("/")
   revalidatePath("/dispatches")
 
@@ -95,8 +100,7 @@ export async function saveDispatch(chatId: number, d: ParsedDispatch): Promise<s
   ].filter(Boolean)
   const cargo = [d.cargo_note, d.weight_ton !== null ? `${d.weight_ton}톤` : null].filter(Boolean)
   const vehicle = [d.plate_no_snapshot, d.driver_name_snapshot, d.driver_phone_snapshot].filter(Boolean)
-  const driverPay =
-    d.freight_amount !== null && d.fee_amount ? ` (기사 ${won(d.freight_amount - d.fee_amount)}원)` : ""
+  const driverPay = d.freight_amount !== null && d.fee_amount ? ` (기사 ${won(d.freight_amount - d.fee_amount)}원)` : ""
   const text = [
     `✅ 배차 등록 (${shortDate(d.dispatch_date)} · ${DROPOFF_TYPE_LABELS[d.dropoff_type]})`,
     `${d.origin} → ${d.destination}`,
@@ -156,9 +160,7 @@ async function sendFollowUps(supabase: Admin, chatId: number, dispatchId: string
     .select("id, title, body, client_id, pinned, sort_order, created_at")
     .eq("kind", "DISPATCH")
     .is("deleted_at", null)
-  const mine = sortMemos(
-    (memos ?? []).filter((m) => m.client_id === null || m.client_id === dispatch.client_id)
-  )
+  const mine = sortMemos((memos ?? []).filter((m) => m.client_id === null || m.client_id === dispatch.client_id))
   const driverWho = ["📤 기사에게", dispatch.driver_name_snapshot, dispatch.driver_phone_snapshot]
     .filter(Boolean)
     .join(" · ")
@@ -193,5 +195,8 @@ export async function sendMemoBody(chatId: number, memoId: string) {
   const supabase = createAdminClient()
   const { data: memo } = await supabase.from("memos").select("title, body").eq("id", memoId).single()
   if (!memo) return
-  await callTelegram("sendMessage", copyMessage(chatId, `📤 기사에게 (배차메모: ${memo.title})`, memo.body || memo.title))
+  await callTelegram(
+    "sendMessage",
+    copyMessage(chatId, `📤 기사에게 (배차메모: ${memo.title})`, memo.body || memo.title)
+  )
 }

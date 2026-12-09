@@ -8,10 +8,12 @@ import {
   clientOrigins,
   contactPlan,
   hourLabel,
+  parseTimeText,
+  timeLabel,
   parseContactText,
   rankContacts,
   skipLoadStep,
-  topHours,
+  topTimes,
   feeFor,
   guessClientByRoute,
   hospitalMode,
@@ -105,13 +107,19 @@ type DraftData = {
   contactChosen?: boolean
   /** 상차 시간(0~23). null = 표기 안함 */
   loadHour?: number | null
+  /** 상차 분(0~59, 없으면 정각) */
+  loadMinute?: number | null
+  /** 시간 화면에서 먼저 고른 분(시 버튼에 붙는다) */
+  pickMinute?: number
   /** 상차 시간·물량을 정했음(표기 안함 포함) — 다시 묻지 않는다 */
   timeSet?: boolean
   cargoSet?: boolean
   /** 이 거래처는 상차 시간·물량을 늘 안 적음 → 단계 건너뜀(날짜 화면 버튼으로는 적을 수 있다) */
   skipTime?: boolean
   skipCargo?: boolean
-  /** 상차 시간 버튼 첫 줄(많이 쓴 시간), 모든 시간 펼침 */
+  /** 상차 시간 버튼 첫 줄(많이 쓴 시각, 하루 중 분), 모든 시간 펼침 */
+  times?: number[]
+  /** 예전 초안(시만) */
   hours?: number[]
   allHours?: boolean
   /** 물량 고르는 중: 냉동/냉장 */
@@ -143,7 +151,7 @@ async function loadHistory(supabase: Admin, clientId: string | null): Promise<Hi
   let query = supabase
     .from("dispatches")
     .select(
-      "client_id, dispatch_date, origin, destination, freight_amount, fee_amount, contact_name, contact_phone, load_hour, cargo_note, created_at"
+      "client_id, dispatch_date, origin, destination, freight_amount, fee_amount, contact_name, contact_phone, load_hour, load_minute, cargo_note, created_at"
     )
     .is("deleted_at", null)
     .gte("dispatch_date", since)
@@ -211,7 +219,8 @@ function header(d: DraftData): string[] {
   }
   if (d.origin && d.destination) lines.push(`경로: ${d.origin} → ${d.destination}`)
   else if (d.origin) lines.push(`상차지: ${d.origin}`)
-  if (d.timeSet && d.loadHour !== null && d.loadHour !== undefined) lines.push(`⏰ 상차 ${hourLabel(d.loadHour)}`)
+  if (d.timeSet && d.loadHour !== null && d.loadHour !== undefined)
+    lines.push(`⏰ 상차 ${timeLabel(d.loadHour, d.loadMinute)}`)
   if (d.cargoNote) lines.push(`📦 물량 ${d.cargoNote}`)
   if (d.freight !== null) {
     lines.push(
@@ -338,18 +347,33 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
         ],
       }
     case "time": {
-      const hours = d.hours ?? [7, 18]
-      const hourButton = (h: number): Button => ({
-        text: `${d.timeSet && d.loadHour === h ? "✅ " : ""}${hourLabel(h)}`,
-        callback_data: `dq:${id}:${h}`,
+      const times = d.times ?? (d.hours ?? [7, 18]).map((h) => h * 60)
+      const chosen = d.timeSet && d.loadHour != null ? d.loadHour * 60 + (d.loadMinute ?? 0) : null
+      const timeButton = (t: number, text: string): Button => ({
+        text: `${chosen === t ? "✅ " : ""}${text}`,
+        callback_data: `dqt:${id}:${t}`,
       })
+      const minute = d.pickMinute ?? 0
+      const pad = (n: number) => String(n).padStart(2, "0")
       return {
-        text: [...head, "", "⏰ 상차 시간을 골라 주세요."].join("\n"),
+        text: [
+          ...head,
+          "",
+          minute
+            ? `⏰ ${minute}분 — 시를 눌러 주세요.`
+            : "⏰ 상차 시간을 골라 주세요. (분이 있으면 분을 먼저, 또는 9:30처럼 보내기)",
+        ].join("\n"),
         keyboard: [
-          hours.map(hourButton),
-          ...(d.allHours
+          ...(minute ? [] : [times.map((t) => timeButton(t, timeLabel(Math.floor(t / 60), t % 60)))]),
+          [0, 10, 20, 30, 40, 50].map((m) => ({
+            text: `${m === minute ? "✅ " : ""}${m ? `${m}분` : "정각"}`,
+            callback_data: `dm:${id}:${m}`,
+          })),
+          ...(d.allHours || minute
             ? rows(
-                Array.from({ length: 24 }, (_, h) => hourButton(h)),
+                Array.from({ length: 24 }, (_, h) =>
+                  timeButton(h * 60 + minute, minute ? `${pad(h)}:${pad(minute)}` : hourLabel(h))
+                ),
                 6
               )
             : [[{ text: "다른 시간 ▾", callback_data: `dqa:${id}` }]]),
@@ -451,7 +475,7 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
           [{ text: "✅ 등록", callback_data: `dg:${id}` }],
           [
             {
-              text: `⏰ ${d.loadHour !== null && d.loadHour !== undefined ? hourLabel(d.loadHour) : "상차 시간"}`,
+              text: `⏰ ${d.loadHour !== null && d.loadHour !== undefined ? timeLabel(d.loadHour, d.loadMinute) : "상차 시간"}`,
               callback_data: `dqe:${id}`,
             },
             { text: `📦 ${d.cargoNote ?? "물량"}`, callback_data: `dwe:${id}` },
@@ -549,7 +573,7 @@ function afterRoute(d: DraftData, history: HistoryRow[]) {
   d.pickDate = false
   d.skipTime = skipLoadStep(history, d.clientId, (r) => r.load_hour !== null && r.load_hour !== undefined)
   d.skipCargo = skipLoadStep(history, d.clientId, (r) => Boolean(r.cargo_note))
-  d.hours = topHours(history, d.clientId)
+  d.times = topTimes(history, d.clientId)
   d.step = "amount"
 }
 
@@ -569,6 +593,16 @@ function applyContactPlan(d: DraftData, history: HistoryRow[]) {
 function afterAmount(d: DraftData) {
   if (d.contactMode === "pick" && !d.contactChosen) d.step = "contact"
   else afterContact(d)
+}
+
+/** 상차 시각(하루 중 분)을 정하고 다음 단계로 */
+function setTime(d: DraftData, t: number) {
+  d.loadHour = Math.floor(t / 60)
+  d.loadMinute = t % 60 || null
+  d.timeSet = true
+  d.allHours = false
+  d.pickMinute = 0
+  afterContact(d)
 }
 
 /** 담당자 다음: 상차 시간 → 물량(기사 문자에 냉동·냉장이 있으면 건너뜀) → 날짜 */
@@ -609,6 +643,7 @@ function toParsed(d: DraftData, date: string): ParsedDispatch {
     cargo_box_type: null,
     cargo_note: d.cargoNote,
     load_hour: d.timeSet ? (d.loadHour ?? null) : null,
+    load_minute: d.timeSet && d.loadHour != null ? (d.loadMinute ?? 0) : null,
     vehicle_id: d.vehicleId,
     plate_no_snapshot: d.plateNo,
     driver_name_snapshot: d.driverName,
@@ -759,7 +794,7 @@ export const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqa|dqe|dw|dwe|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dm|dqa|dqe|dw|dwe|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -931,11 +966,22 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
     case "dq": {
       if (arg !== NO_VALUE && (arg < 0 || arg > 23)) return NONE
       d.loadHour = arg === NO_VALUE ? null : arg
+      d.loadMinute = null
       d.timeSet = true
       d.allHours = false
+      d.pickMinute = 0
       afterContact(d)
       break
     }
+    case "dqt": {
+      if (arg < 0 || arg >= 24 * 60) return NONE
+      setTime(d, arg)
+      break
+    }
+    case "dm":
+      if (![0, 10, 20, 30, 40, 50].includes(arg)) return NONE
+      d.pickMinute = arg
+      break
     case "dqa":
       d.allHours = !d.allHours
       break
@@ -1038,7 +1084,11 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
   const waiting = row ? (row.data as unknown as DraftData).step : null
   if (
     !row ||
-    (waiting !== "await_route" && waiting !== "await_dest" && waiting !== "amount" && waiting !== "contact")
+    (waiting !== "await_route" &&
+      waiting !== "await_dest" &&
+      waiting !== "amount" &&
+      waiting !== "contact" &&
+      waiting !== "time")
   ) {
     return false
   }
@@ -1069,6 +1119,16 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
       return true
     }
     setAmount(d, amount)
+  } else if (d.step === "time") {
+    const t = parseTimeText(lines[0])
+    if (t === null) {
+      await callTelegram("sendMessage", {
+        chat_id: chatId,
+        text: "❓ 시간을 못 읽었어요. 예: 9:30, 0930, 9시30분 (정각은 버튼)",
+      })
+      return true
+    }
+    setTime(d, t)
   } else if (d.step === "contact") {
     // 담당자 이름을 적어 보냄 → 이 배차의 담당자로(배차 기록에 남아 다음부터 버튼으로 뜬다)
     const typed = parseContactText(lines.join(" "))

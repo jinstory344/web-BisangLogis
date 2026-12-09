@@ -355,11 +355,35 @@ describe("상차 시간·물량 단계", () => {
     expect(hourLabel(9)).toBe("09시")
   })
 
+  it("분 단위: 적어 보낸 시간 읽기, 많이 쓴 시각, 표시", async () => {
+    const { parseTimeText, topTimes, timeLabel } = await import("@/lib/telegram/dispatch-suggest")
+    for (const s of ["9:30", "09:30", "0930", "930", "9시30분", "9시 30분", "9시 반", "9.30"]) {
+      expect(parseTimeText(s)).toBe(570)
+    }
+    expect(parseTimeText("9시")).toBe(540)
+    expect(parseTimeText("18")).toBe(1080)
+    expect(parseTimeText("24:00")).toBeNull()
+    expect(parseTimeText("9:75")).toBeNull()
+    expect(parseTimeText("내일")).toBeNull()
+    const base = { dispatch_date: "2026-12-10", origin: "a", destination: "b", freight_amount: 1, fee_amount: 0 }
+    const rows = [
+      { ...base, client_id: "A", load_hour: 9, load_minute: 30 },
+      { ...base, client_id: "A", load_hour: 9, load_minute: 30 },
+      { ...base, client_id: "A", load_hour: 7, load_minute: null },
+    ]
+    expect(topTimes(rows, "A")).toEqual([420, 570])
+    expect(topTimes(rows, "Z")).toEqual([420, 1080])
+    expect(timeLabel(9, 30)).toBe("09시 30분")
+    expect(timeLabel(9, 5)).toBe("09시 05분")
+    expect(timeLabel(9, null)).toBe("09시")
+  })
+
   it("거래처 글: 날짜 아래 상차 시간, 그 아래 경로·물량", async () => {
     const { buildDispatchInfo } = await import("@/lib/memos")
     const text = buildDispatchInfo({
       dispatch_date: "2026-12-10",
       load_hour: 9,
+      load_minute: null,
       origin: "인천",
       destination: "이천",
       cargo_note: "냉동3p",
