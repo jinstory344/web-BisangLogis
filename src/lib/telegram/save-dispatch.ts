@@ -125,9 +125,20 @@ export async function saveDispatch(chatId: number, d: ParsedDispatch): Promise<s
   return id
 }
 
-/** 눌러서 복사하기 쉬운 글 블록 */
-function copyBlock(title: string, body: string): string {
-  return `${escapeHtml(title)}\n<pre>${escapeHtml(body)}</pre>`
+/**
+ * 눌러서 복사하는 글. <pre>(코드 블록)는 폰에서 글 부분을 눌러도 전체가 복사되지 않아서
+ * 여러 줄 <code>로 보낸다 — 글 아무 데나 누르면 전체가 복사된다.
+ * 256자 이하면 [📋 전체 복사] 버튼도 붙인다(텔레그램 버튼 복사 한도).
+ */
+function copyMessage(chatId: number, title: string, body: string): Record<string, unknown> {
+  return {
+    chat_id: chatId,
+    text: `${escapeHtml(title)}\n<code>${escapeHtml(body)}</code>`,
+    parse_mode: "HTML",
+    ...(body.length <= 256
+      ? { reply_markup: { inline_keyboard: [[{ text: "📋 전체 복사", copy_text: { text: body } }]] } }
+      : {}),
+  }
 }
 
 /** 거래처에 보낼 글 + 기사에게 보낼 글(경로가 맞는 배차메모, 없으면 고를 수 있게 버튼) */
@@ -137,11 +148,7 @@ async function sendFollowUps(supabase: Admin, chatId: number, dispatchId: string
   const dispatch = row as DispatchRow
 
   const clientWho = ["📤 거래처에게", dispatch.contact_name, dispatch.contact_phone].filter(Boolean).join(" · ")
-  await callTelegram("sendMessage", {
-    chat_id: chatId,
-    text: copyBlock(clientWho, buildDispatchInfo(dispatch)),
-    parse_mode: "HTML",
-  })
+  await callTelegram("sendMessage", copyMessage(chatId, clientWho, buildDispatchInfo(dispatch)))
 
   const { data: memos } = await supabase
     .from("memos")
@@ -157,11 +164,10 @@ async function sendFollowUps(supabase: Admin, chatId: number, dispatchId: string
   const matchedId = matchRouteMemo(mine, dispatch.origin, dispatch.destination)
   const matched = mine.find((m) => m.id === matchedId)
   if (matched) {
-    await callTelegram("sendMessage", {
-      chat_id: chatId,
-      text: copyBlock(`${driverWho} (배차메모: ${matched.title})`, matched.body || matched.title),
-      parse_mode: "HTML",
-    })
+    await callTelegram(
+      "sendMessage",
+      copyMessage(chatId, `${driverWho} (배차메모: ${matched.title})`, matched.body || matched.title)
+    )
     return
   }
   const own = mine.filter((m) => m.client_id === dispatch.client_id).slice(0, 8)
@@ -186,9 +192,5 @@ export async function sendMemoBody(chatId: number, memoId: string) {
   const supabase = createAdminClient()
   const { data: memo } = await supabase.from("memos").select("title, body").eq("id", memoId).single()
   if (!memo) return
-  await callTelegram("sendMessage", {
-    chat_id: chatId,
-    text: copyBlock(`📤 기사에게 (배차메모: ${memo.title})`, memo.body || memo.title),
-    parse_mode: "HTML",
-  })
+  await callTelegram("sendMessage", copyMessage(chatId, `📤 기사에게 (배차메모: ${memo.title})`, memo.body || memo.title))
 }
