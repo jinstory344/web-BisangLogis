@@ -2,6 +2,8 @@ import "server-only"
 
 import { createHash, timingSafeEqual } from "node:crypto"
 
+import { retryFetch } from "@/lib/retry-fetch"
+
 /** 봇 열쇠(TELEGRAM_BOT_TOKEN)에서 웹훅 확인용 비밀값을 만든다 — 환경변수를 하나 덜 쓰려고. */
 export function webhookSecret(botToken: string): string {
   return createHash("sha256").update(`bisang-webhook:${botToken}`).digest("hex")
@@ -21,13 +23,10 @@ export function allowedChatIds(): string[] {
     .filter(Boolean)
 }
 
-export async function callTelegram(
-  method: string,
-  body: Record<string, unknown>
-): Promise<Response> {
+export async function callTelegram(method: string, body: Record<string, unknown>): Promise<Response> {
   const token = process.env.TELEGRAM_BOT_TOKEN
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN이 없습니다")
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  const res = await retryFetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

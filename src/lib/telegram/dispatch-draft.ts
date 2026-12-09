@@ -57,7 +57,9 @@ type Step =
   | "time"
   | "minute"
   | "cargo"
+  | "unit"
   | "pallet"
+  | "box"
   | "date"
 
 type DraftData = {
@@ -409,6 +411,26 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
           [{ text: "표기 안함", callback_data: `dw:${id}:${NO_VALUE}` }],
           [stop],
         ],
+      }
+    case "unit":
+      return {
+        text: [...head, "", `📦 ${d.cargoKind ?? ""} — 파렛인가요, 박스인가요?`].join("\n"),
+        keyboard: [
+          [
+            { text: "파렛 (p)", callback_data: `du:${id}:0` },
+            { text: "박스 (b)", callback_data: `du:${id}:1` },
+          ],
+          [{ text: "◂ 냉동·냉장 다시", callback_data: `dwe:${id}` }, stop],
+        ],
+      }
+    case "box":
+      return {
+        text: [
+          ...head,
+          "",
+          `📦 ${d.cargoKind ?? ""} 박스 수를 숫자로 보내 주세요. 예: 15 → ${d.cargoKind ?? ""}15b`,
+        ].join("\n"),
+        keyboard: [[{ text: "◂ 냉동·냉장 다시", callback_data: `dwe:${id}` }, stop]],
       }
     case "pallet":
       return {
@@ -809,7 +831,7 @@ export const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dm|dqa|dqe|dw|dwe|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dm|dqa|dqe|dw|dwe|du|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -1015,11 +1037,15 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
         afterContact(d)
       } else if (arg === 0 || arg === 1) {
         d.cargoKind = arg === 0 ? "냉동" : "냉장"
-        d.step = "pallet"
+        d.step = "unit"
       } else return NONE
       break
     case "dwe":
       d.step = "cargo"
+      break
+    case "du":
+      if ((arg !== 0 && arg !== 1) || !d.cargoKind) return NONE
+      d.step = arg === 0 ? "pallet" : "box"
       break
     case "dy":
       if (arg < 1 || arg > 16 || !d.cargoKind) return NONE
@@ -1109,7 +1135,8 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
       waiting !== "amount" &&
       waiting !== "contact" &&
       waiting !== "time" &&
-      waiting !== "minute")
+      waiting !== "minute" &&
+      waiting !== "box")
   ) {
     return false
   }
@@ -1140,6 +1167,17 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
       return true
     }
     setAmount(d, amount)
+  } else if (d.step === "box") {
+    // 박스 수: "15" "15b" "15박스" → 냉동15b
+    const match = lines[0].trim().match(/^(\d{1,4})\s*(?:b|박스|box)?$/i)
+    const count = match ? Number(match[1]) : 0
+    if (!count) {
+      await callTelegram("sendMessage", { chat_id: chatId, text: "❓ 박스 수를 숫자로 보내 주세요. 예: 15" })
+      return true
+    }
+    d.cargoNote = `${d.cargoKind ?? ""}${count}b`
+    d.cargoSet = true
+    afterContact(d)
   } else if (d.step === "time" || d.step === "minute") {
     // 분 화면에서 숫자 1~2자리만 보내면 그 시의 분으로
     const onlyMinute = d.step === "minute" && /^\d{1,2}분?$/.test(lines[0].trim())
