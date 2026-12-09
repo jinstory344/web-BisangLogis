@@ -8,6 +8,8 @@ import { softDelete } from "@/lib/soft-delete/soft-delete"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { allowedChatIds, callTelegram, safeEqual, webhookSecret } from "@/lib/telegram/bot"
 import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/telegram/dispatch-draft"
+import { looksLikeBizInfo } from "@/lib/biz-info-paste"
+import { handleBizCallback, startBizInfo } from "@/lib/telegram/biz-info"
 import { handleExpenseCallback, handleExpenseText, startExpenseDraft } from "@/lib/telegram/expense-draft"
 import { handleSaleCallback, handleSaleText, isMyPlate, startSaleDraft } from "@/lib/telegram/sale-draft"
 import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
@@ -35,6 +37,8 @@ const HELP = [
   "💰 버튼 매출: 'ㅁ' 한 글자 → 거래처나 출처(지인·카톡·24시) → 상차지 → 하차지 → 금액(공급가, 숫자만) → 지불·날짜 → [등록]",
   "· 내 정보(이름·차량번호·연락처)를 붙여넣으면 외부 오더 매출로 시작해요",
   "· 등록되면 거래처·오더자에게 보낼 글(내 차량 정보)이 바로 와요",
+  "",
+  "🧾 사업자 정보 글을 붙여넣으면(사진은 글자를 길게 눌러 복사) 청구처 사업자 정보로 저장 + 청구처 빈 매출에 연결",
   "",
   "💸 버튼 지출: 'ㅈ' 한 글자 → 항목 → 세부 항목 → 금액(숫자만, 주유는 8,50 = 8만·50리터) → 결제(카드·일시불/할부)·날짜 → [등록]",
   "",
@@ -278,7 +282,7 @@ export async function POST(request: Request) {
         await callTelegram("answerCallbackQuery", { callback_query_id: query.id })
       } else if (data.startsWith("tax:")) {
         await handleTaxCallback(query)
-      } else if (data.startsWith("d") || data.startsWith("s") || data.startsWith("e")) {
+      } else if (data.startsWith("d") || data.startsWith("s") || data.startsWith("e") || data.startsWith("b")) {
         // 버튼 배차: 버튼의 빙글빙글은 받자마자 멈추고, 화면 고치기는 웹훅 응답에 실어 보낸다(텔레그램 왕복 한 번 절약)
         // 텔레그램에 답(answerCallbackQuery)과 저장 같은 오래 걸리는 일은 응답을 보낸 뒤(after) 뒤에서 한다.
         const started = Date.now()
@@ -287,7 +291,9 @@ export async function POST(request: Request) {
           ? await handleSaleCallback(chatId, query)
           : data.startsWith("e")
             ? await handleExpenseCallback(chatId, query)
-            : await handleDraftCallback(chatId, query)
+            : data.startsWith("b")
+              ? await handleBizCallback(chatId, query)
+              : await handleDraftCallback(chatId, query)
         const replied = Date.now() - started
         after(async () => {
           await answered
@@ -341,6 +347,14 @@ export async function POST(request: Request) {
       await handleExpense(chatId, body)
     } else if (kind === "dispatch") {
       await handleDispatch(chatId, body)
+    } else if (
+      kind === null &&
+      lines.length >= 2 &&
+      !hasPlate(lines.join("\n")) &&
+      looksLikeBizInfo(lines.join("\n"))
+    ) {
+      // 사업자 정보 글(오더 준 분이 보낸 것, 또는 아이폰 사진에서 복사한 글) → 청구처 사업자 정보로 저장
+      await startBizInfo(chatId, looksLikeBizInfo(lines.join("\n")) as NonNullable<ReturnType<typeof looksLikeBizInfo>>)
     } else if (kind === null && hasPlate(lines.join("\n"))) {
       // 기사가 보낸 문자(이름·차량번호·연락처·경로·운임)를 그대로 붙여넣음 → 버튼으로 거래처·경로·날짜
       // 내 차량번호(메모 "내 차량정보")면 외부 오더 매출로

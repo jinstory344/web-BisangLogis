@@ -7,7 +7,7 @@
  * - 라벨 없이 값만 있으면 사업자번호(000-00-00000 또는 10자리)·이메일만이라도 찾는다.
  * - 사업자등록증 사진 글자("등록번호", "성 명", "사업의 종류 : 업태 … 종목 …")도 처리한다.
  */
-import { formatBizNo, isValidBizNoChecksum } from "@/lib/biz-no"
+import { formatBizNo, isValidBizNoChecksum, normalizeBizNo } from "@/lib/biz-no"
 
 export type BizInfoField = "name" | "biz_no" | "ceo_name" | "address" | "biz_type" | "biz_item" | "contact_email"
 
@@ -290,4 +290,12 @@ function invoiceNameLooksOk(value: string): boolean {
 /** 붙여 넣은 글에서 하나라도 찾았는지 */
 export function hasAnyBizInfo(info: ParsedBizInfo): boolean {
   return Object.values(info).some((v) => v !== "")
+}
+
+/** 사업자 정보 글로 볼지: 번호 규칙이 맞는 사업자번호가 있거나, 상호와 (대표자·주소·사업자번호 중 하나) */
+export function looksLikeBizInfo(text: string): ParsedBizInfo | null {
+  const info = parseBizInfoText(text)
+  const validNo = info.biz_no !== "" && isValidBizNoChecksum(normalizeBizNo(info.biz_no))
+  if (validNo || (info.name && (info.ceo_name || info.address || info.biz_no))) return info
+  return null
 }

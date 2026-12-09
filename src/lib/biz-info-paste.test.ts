@@ -175,3 +175,12 @@ describe("parseBizInfoText — 라벨 없는 글", () => {
     expect(hasAnyBizInfo(r)).toBe(false)
   })
 })
+
+describe("봇: 사업자 정보 글인지", () => {
+  it("상호+대표·주소 또는 맞는 사업자번호면 사업자 정보", async () => {
+    const { looksLikeBizInfo } = await import("@/lib/biz-info-paste")
+    expect(looksLikeBizInfo("상호: 주주부린물류\n대표자: 홍길동\n주소: 경기 평택시 어딘가 1")?.name).toBe("주주부린물류")
+    expect(looksLikeBizInfo("평택\n이천")).toBeNull()
+    expect(looksLikeBizInfo("홍길동\n010-1234-5678")).toBeNull()
+  })
+})
