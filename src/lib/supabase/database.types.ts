@@ -102,6 +102,8 @@ export type DispatchRow = BaseColumns & {
   cargo_box_type: CargoBoxType | null
   /** 물량(화물): 이 배차에 싣는 것. 예: "냉동 3p". 차종·파렛(차량 쪽)과 다르다. */
   cargo_note: string | null
+  /** 상차 시간(0~23시, null = 표기 안함). 거래처에 보낼 글의 날짜 아래 "09시" */
+  load_hour: number | null
   vehicle_id: string | null
   plate_no_snapshot: string | null
   driver_name_snapshot: string | null
@@ -470,6 +472,7 @@ export type Database = {
           p_memo?: string | null
           p_cargo_box_type?: CargoBoxType | null
           p_cargo_note?: string | null
+          p_load_hour?: number | null
           p_freight_amount?: number | null
           /** null을 넘겨도 RPC 내부에서 coalesce(...,0) 처리된다. */
           p_fee_amount?: number | null
@@ -495,6 +498,7 @@ export type Database = {
           p_memo?: string | null
           p_cargo_box_type?: CargoBoxType | null
           p_cargo_note?: string | null
+          p_load_hour?: number | null
           p_freight_amount?: number | null
           /** null을 넘겨도 RPC 내부에서 coalesce(...,0) 처리된다. */
           p_fee_amount?: number | null

@@ -44,6 +44,8 @@ export type ParsedDispatch = {
   cargo_box_type: CargoBoxType | null
   /** 물량(화물). 예: "냉동3p" */
   cargo_note: string | null
+  /** 상차 시간(0~23, 없으면 표기 안함) */
+  load_hour?: number | null
   vehicle_id: string | null
   plate_no_snapshot: string | null
   driver_name_snapshot: string | null

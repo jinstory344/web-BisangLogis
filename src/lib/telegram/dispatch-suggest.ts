@@ -12,6 +12,45 @@ export type HistoryRow = {
   fee_amount: number
   contact_name?: string | null
   contact_phone?: string | null
+  /** 상차 시간(0~23) */
+  load_hour?: number | null
+  cargo_note?: string | null
+  created_at?: string
+}
+
+/** 상차 시간·물량 단계를 연 날(이 뒤로 등록한 배차로 거래처마다 필요한지 배운다) */
+export const LOAD_STEPS_SINCE = "2026-12-09T09:00:00Z"
+
+/**
+ * 거래처마다 상차 시간·물량 단계를 건너뛸지: 단계를 연 뒤 그 거래처 배차가 2건 이상인데
+ * 하나도 적지 않았으면(늘 [표기 안함]) 건너뛴다. 날짜 화면의 버튼으로는 언제든 적을 수 있다.
+ */
+export function skipLoadStep(
+  history: HistoryRow[],
+  clientId: string,
+  has: (row: HistoryRow) => boolean,
+  since = LOAD_STEPS_SINCE
+): boolean {
+  const recent = history.filter((r) => r.client_id === clientId && (r.created_at ?? "") >= since)
+  return recent.length >= 2 && !recent.some(has)
+}
+
+/** 상차 시간 버튼 첫 줄: 그 거래처에서 많이 쓴 시간 2개, 없으면 07시·18시 */
+export function topHours(history: HistoryRow[], clientId: string): number[] {
+  const count = new Map<number, number>()
+  for (const r of history) {
+    if (r.client_id !== clientId || r.load_hour === null || r.load_hour === undefined) continue
+    count.set(r.load_hour, (count.get(r.load_hour) ?? 0) + 1)
+  }
+  const top = [...count.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([h]) => h)
+  const out = top.slice(0, 2)
+  for (const h of [7, 18]) if (out.length < 2 && !out.includes(h)) out.push(h)
+  return out.sort((a, b) => a - b)
+}
+
+/** 9 → "09시" */
+export function hourLabel(hour: number): string {
+  return `${String(hour).padStart(2, "0")}시`
 }
 
 export type RouteOption = {

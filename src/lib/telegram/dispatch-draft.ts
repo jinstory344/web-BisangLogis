@@ -7,8 +7,11 @@ import { callTelegram } from "@/lib/telegram/bot"
 import {
   clientOrigins,
   contactPlan,
+  hourLabel,
   parseContactText,
   rankContacts,
+  skipLoadStep,
+  topHours,
   feeFor,
   guessClientByRoute,
   hospitalMode,
@@ -40,7 +43,19 @@ import { saveDispatch } from "@/lib/telegram/save-dispatch"
  * 화면 고치기는 웹훅 응답에 실어 보내(텔레그램 왕복 한 번 절약), 배차 기록은 필요한 단계에서 그 거래처 것만 읽는다.
  */
 
-type Step = "client" | "origin" | "dest" | "hospital" | "await_route" | "await_dest" | "amount" | "contact" | "date"
+type Step =
+  | "client"
+  | "origin"
+  | "dest"
+  | "hospital"
+  | "await_route"
+  | "await_dest"
+  | "amount"
+  | "contact"
+  | "time"
+  | "cargo"
+  | "pallet"
+  | "date"
 
 type DraftData = {
   step: Step
@@ -88,6 +103,19 @@ type DraftData = {
   contactName?: string | null
   contactPhone?: string | null
   contactChosen?: boolean
+  /** 상차 시간(0~23). null = 표기 안함 */
+  loadHour?: number | null
+  /** 상차 시간·물량을 정했음(표기 안함 포함) — 다시 묻지 않는다 */
+  timeSet?: boolean
+  cargoSet?: boolean
+  /** 이 거래처는 상차 시간·물량을 늘 안 적음 → 단계 건너뜀(날짜 화면 버튼으로는 적을 수 있다) */
+  skipTime?: boolean
+  skipCargo?: boolean
+  /** 상차 시간 버튼 첫 줄(많이 쓴 시간), 모든 시간 펼침 */
+  hours?: number[]
+  allHours?: boolean
+  /** 물량 고르는 중: 냉동/냉장 */
+  cargoKind?: string
   messageId: number | null
 }
 
@@ -105,6 +133,8 @@ const DATE_FUTURE = 14
 /** 하차일 날짜 선택: 상차일부터 며칠 뒤까지 */
 const DROP_DAYS = 7
 const NO_CONTACT = 99
+/** 상차 시간·물량 [표기 안함] */
+const NO_VALUE = 99
 
 /** 배차 기록(최근 것 먼저). 거래처를 알면 그 거래처 것만 — 버튼마다 빠르게 */
 async function loadHistory(supabase: Admin, clientId: string | null): Promise<HistoryRow[]> {
@@ -112,7 +142,9 @@ async function loadHistory(supabase: Admin, clientId: string | null): Promise<Hi
   const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
   let query = supabase
     .from("dispatches")
-    .select("client_id, dispatch_date, origin, destination, freight_amount, fee_amount, contact_name, contact_phone")
+    .select(
+      "client_id, dispatch_date, origin, destination, freight_amount, fee_amount, contact_name, contact_phone, load_hour, cargo_note, created_at"
+    )
     .is("deleted_at", null)
     .gte("dispatch_date", since)
   if (clientId) query = query.eq("client_id", clientId)
@@ -179,6 +211,8 @@ function header(d: DraftData): string[] {
   }
   if (d.origin && d.destination) lines.push(`경로: ${d.origin} → ${d.destination}`)
   else if (d.origin) lines.push(`상차지: ${d.origin}`)
+  if (d.timeSet && d.loadHour !== null && d.loadHour !== undefined) lines.push(`⏰ 상차 ${hourLabel(d.loadHour)}`)
+  if (d.cargoNote) lines.push(`📦 물량 ${d.cargoNote}`)
   if (d.freight !== null) {
     lines.push(
       d.fee
@@ -303,6 +337,53 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
           [{ text: "담당자 없이", callback_data: `dn:${id}:${NO_CONTACT}` }, stop],
         ],
       }
+    case "time": {
+      const hours = d.hours ?? [7, 18]
+      const hourButton = (h: number): Button => ({
+        text: `${d.timeSet && d.loadHour === h ? "✅ " : ""}${hourLabel(h)}`,
+        callback_data: `dq:${id}:${h}`,
+      })
+      return {
+        text: [...head, "", "⏰ 상차 시간을 골라 주세요."].join("\n"),
+        keyboard: [
+          hours.map(hourButton),
+          ...(d.allHours
+            ? rows(
+                Array.from({ length: 24 }, (_, h) => hourButton(h)),
+                6
+              )
+            : [[{ text: "다른 시간 ▾", callback_data: `dqa:${id}` }]]),
+          [{ text: "표기 안함", callback_data: `dq:${id}:${NO_VALUE}` }],
+          [stop],
+        ],
+      }
+    }
+    case "cargo":
+      return {
+        text: [...head, "", "📦 물량을 골라 주세요."].join("\n"),
+        keyboard: [
+          [
+            { text: "냉동", callback_data: `dw:${id}:0` },
+            { text: "냉장", callback_data: `dw:${id}:1` },
+          ],
+          [{ text: "표기 안함", callback_data: `dw:${id}:${NO_VALUE}` }],
+          [stop],
+        ],
+      }
+    case "pallet":
+      return {
+        text: [...head, "", `📦 ${d.cargoKind ?? ""} 몇 p인가요?`].join("\n"),
+        keyboard: [
+          ...rows(
+            Array.from({ length: 16 }, (_, i) => ({
+              text: `${d.cargoKind ?? ""}${i + 1}p`,
+              callback_data: `dy:${id}:${i + 1}`,
+            })),
+            4
+          ),
+          [{ text: "◂ 냉동·냉장 다시", callback_data: `dwe:${id}` }, stop],
+        ],
+      }
     case "date": {
       const today = getTodayInSeoul()
       const load = loadDateOf(d)
@@ -368,6 +449,13 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
             { text: custom ? `✅ ${dayLabel(custom)}` : "📅 날짜 선택", callback_data: `dd:${id}:1` },
           ],
           [{ text: "✅ 등록", callback_data: `dg:${id}` }],
+          [
+            {
+              text: `⏰ ${d.loadHour !== null && d.loadHour !== undefined ? hourLabel(d.loadHour) : "상차 시간"}`,
+              callback_data: `dqe:${id}`,
+            },
+            { text: `📦 ${d.cargoNote ?? "물량"}`, callback_data: `dwe:${id}` },
+          ],
           [changeRoute, changeClient],
           [stop],
         ],
@@ -459,6 +547,9 @@ function afterRoute(d: DraftData, history: HistoryRow[]) {
   )
   d.freight = null
   d.pickDate = false
+  d.skipTime = skipLoadStep(history, d.clientId, (r) => r.load_hour !== null && r.load_hour !== undefined)
+  d.skipCargo = skipLoadStep(history, d.clientId, (r) => Boolean(r.cargo_note))
+  d.hours = topHours(history, d.clientId)
   d.step = "amount"
 }
 
@@ -474,9 +565,17 @@ function applyContactPlan(d: DraftData, history: HistoryRow[]) {
   if (plan.mode === "pick") d.contacts = rankContacts(history, d.clientId, d.contacts ?? [])
 }
 
-/** 운임 다음: 담당자를 골라야 하는 거래처면 담당자, 아니면 날짜 */
+/** 운임 다음: 담당자를 골라야 하는 거래처면 담당자, 아니면 상차 시간·물량·날짜 */
 function afterAmount(d: DraftData) {
-  d.step = d.contactMode === "pick" && !d.contactChosen ? "contact" : "date"
+  if (d.contactMode === "pick" && !d.contactChosen) d.step = "contact"
+  else afterContact(d)
+}
+
+/** 담당자 다음: 상차 시간 → 물량(기사 문자에 냉동·냉장이 있으면 건너뜀) → 날짜 */
+function afterContact(d: DraftData) {
+  if (!d.timeSet && !d.skipTime) d.step = "time"
+  else if (!d.cargoSet && !d.skipCargo && !/^(냉동|냉장)/.test(d.cargoNote ?? "")) d.step = "cargo"
+  else d.step = "date"
 }
 
 function setAmount(d: DraftData, driverAmount: number) {
@@ -509,6 +608,7 @@ function toParsed(d: DraftData, date: string): ParsedDispatch {
     weight_ton: d.weightTon,
     cargo_box_type: null,
     cargo_note: d.cargoNote,
+    load_hour: d.timeSet ? (d.loadHour ?? null) : null,
     vehicle_id: d.vehicleId,
     plate_no_snapshot: d.plateNo,
     driver_name_snapshot: d.driverName,
@@ -659,7 +759,7 @@ export const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqa|dqe|dw|dwe|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -828,6 +928,39 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       d.freight = null
       afterAmount(d)
       break
+    case "dq": {
+      if (arg !== NO_VALUE && (arg < 0 || arg > 23)) return NONE
+      d.loadHour = arg === NO_VALUE ? null : arg
+      d.timeSet = true
+      d.allHours = false
+      afterContact(d)
+      break
+    }
+    case "dqa":
+      d.allHours = !d.allHours
+      break
+    case "dqe":
+      d.step = "time"
+      break
+    case "dw":
+      if (arg === NO_VALUE) {
+        d.cargoNote = null
+        d.cargoSet = true
+        afterContact(d)
+      } else if (arg === 0 || arg === 1) {
+        d.cargoKind = arg === 0 ? "냉동" : "냉장"
+        d.step = "pallet"
+      } else return NONE
+      break
+    case "dwe":
+      d.step = "cargo"
+      break
+    case "dy":
+      if (arg < 1 || arg > 16 || !d.cargoKind) return NONE
+      d.cargoNote = `${d.cargoKind}${arg}p`
+      d.cargoSet = true
+      afterContact(d)
+      break
     case "dn": {
       if (d.step !== "contact") return NONE
       const picked = arg === NO_CONTACT ? null : (d.contacts ?? [])[arg]
@@ -835,7 +968,7 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       d.contactName = picked?.name ?? null
       d.contactPhone = picked?.phone ?? null
       d.contactChosen = true
-      d.step = "date"
+      afterContact(d)
       break
     }
     case "dt": {
@@ -950,7 +1083,7 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
     d.contactName = typed.name
     d.contactPhone = typed.phone ?? known?.phone ?? null
     d.contactChosen = true
-    d.step = "date"
+    afterContact(d)
   } else if (d.step === "await_dest") {
     d.destination = lines.join(" ")
     afterRoute(d, await loadHistory(supabase, d.clientId))

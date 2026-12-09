@@ -75,6 +75,7 @@ export async function saveDispatch(chatId: number, d: ParsedDispatch): Promise<s
     p_memo: d.memo,
     p_cargo_box_type: d.cargo_box_type,
     p_cargo_note: d.cargo_note,
+    p_load_hour: d.load_hour ?? null,
     p_freight_amount: d.freight_amount,
     p_fee_amount: d.fee_amount,
   })

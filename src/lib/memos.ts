@@ -31,6 +31,8 @@ export function buildDispatchInfo(dispatch: DispatchRow): string {
   const weekday = WEEKDAYS[new Date(`${dispatch.dispatch_date}T00:00:00Z`).getUTCDay()]
   const lines = [
     `[${m}월 ${d}일 ${weekday}요일]`,
+    // 상차 시간: 날짜 바로 아래 "09시"
+    dispatch.load_hour != null ? `${String(dispatch.load_hour).padStart(2, "0")}시` : "",
     `${dispatch.origin} - ${dispatch.destination}`,
     cargoLine(dispatch),
     dispatch.plate_no_snapshot?.trim(),

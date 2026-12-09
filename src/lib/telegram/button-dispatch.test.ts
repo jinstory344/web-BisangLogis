@@ -74,15 +74,78 @@ describe("기사 문자 읽기", () => {
 })
 
 const history: HistoryRow[] = [
-  { client_id: "jo", dispatch_date: "2026-12-08", origin: "인천남동 조은푸드", destination: "동탄CJ 2센터", freight_amount: 300000, fee_amount: 40000 },
-  { client_id: "ato", dispatch_date: "2026-12-07", origin: "부산3곳", destination: "에스엔씨메이드", freight_amount: 200000, fee_amount: 0 },
-  { client_id: "wy", dispatch_date: "2026-12-07", origin: "피셔", destination: "영남대병원", freight_amount: 200000, fee_amount: 0 },
-  { client_id: "jo", dispatch_date: "2026-12-06", origin: "인천남동 조은푸드", destination: "평택컬리", freight_amount: 210000, fee_amount: 30000 },
-  { client_id: "wy", dispatch_date: "2026-12-04", origin: "피셔", destination: "칠곡경북대,영남대병원", freight_amount: 300000, fee_amount: 0 },
-  { client_id: "ato", dispatch_date: "2026-12-03", origin: "부산3곳", destination: "에스엔씨메이드", freight_amount: 220000, fee_amount: 0 },
-  { client_id: "wy", dispatch_date: "2026-12-03", origin: "피셔", destination: "칠곡경북대,영남대,부산대병원", freight_amount: 550000, fee_amount: 0 },
-  { client_id: "ato", dispatch_date: "2026-12-01", origin: "부산서구", destination: "인천쿠팡17센터", freight_amount: 420000, fee_amount: 0 },
-  { client_id: "wy", dispatch_date: "2026-11-19", origin: "피셔", destination: "전북대,화순전남대병원(+리턴)", freight_amount: 450000, fee_amount: 0 },
+  {
+    client_id: "jo",
+    dispatch_date: "2026-12-08",
+    origin: "인천남동 조은푸드",
+    destination: "동탄CJ 2센터",
+    freight_amount: 300000,
+    fee_amount: 40000,
+  },
+  {
+    client_id: "ato",
+    dispatch_date: "2026-12-07",
+    origin: "부산3곳",
+    destination: "에스엔씨메이드",
+    freight_amount: 200000,
+    fee_amount: 0,
+  },
+  {
+    client_id: "wy",
+    dispatch_date: "2026-12-07",
+    origin: "피셔",
+    destination: "영남대병원",
+    freight_amount: 200000,
+    fee_amount: 0,
+  },
+  {
+    client_id: "jo",
+    dispatch_date: "2026-12-06",
+    origin: "인천남동 조은푸드",
+    destination: "평택컬리",
+    freight_amount: 210000,
+    fee_amount: 30000,
+  },
+  {
+    client_id: "wy",
+    dispatch_date: "2026-12-04",
+    origin: "피셔",
+    destination: "칠곡경북대,영남대병원",
+    freight_amount: 300000,
+    fee_amount: 0,
+  },
+  {
+    client_id: "ato",
+    dispatch_date: "2026-12-03",
+    origin: "부산3곳",
+    destination: "에스엔씨메이드",
+    freight_amount: 220000,
+    fee_amount: 0,
+  },
+  {
+    client_id: "wy",
+    dispatch_date: "2026-12-03",
+    origin: "피셔",
+    destination: "칠곡경북대,영남대,부산대병원",
+    freight_amount: 550000,
+    fee_amount: 0,
+  },
+  {
+    client_id: "ato",
+    dispatch_date: "2026-12-01",
+    origin: "부산서구",
+    destination: "인천쿠팡17센터",
+    freight_amount: 420000,
+    fee_amount: 0,
+  },
+  {
+    client_id: "wy",
+    dispatch_date: "2026-11-19",
+    origin: "피셔",
+    destination: "전북대,화순전남대병원(+리턴)",
+    freight_amount: 450000,
+    fee_amount: 0,
+  },
 ]
 
 describe("버튼 후보", () => {
@@ -265,5 +328,49 @@ describe("기사 문자: 한 줄에 여러 값", () => {
       cargoNote: "16p",
     })
     expect(parsed?.rest).toEqual([])
+  })
+})
+
+describe("상차 시간·물량 단계", () => {
+  it("거래처가 늘 안 적으면 건너뛰고, 많이 쓴 시간을 먼저", async () => {
+    const { skipLoadStep, topHours, hourLabel } = await import("@/lib/telegram/dispatch-suggest")
+    const base = { dispatch_date: "2026-12-10", origin: "a", destination: "b", freight_amount: 1, fee_amount: 0 }
+    const after = "2026-12-10T00:00:00Z"
+    const rows = [
+      { ...base, client_id: "A", created_at: after, load_hour: null },
+      { ...base, client_id: "A", created_at: after, load_hour: null },
+      { ...base, client_id: "B", created_at: after, load_hour: 9 },
+      { ...base, client_id: "B", created_at: after, load_hour: null },
+      { ...base, client_id: "C", created_at: after, load_hour: null },
+      { ...base, client_id: "D", created_at: "2026-01-01T00:00:00Z", load_hour: null },
+      { ...base, client_id: "D", created_at: "2026-01-02T00:00:00Z", load_hour: null },
+    ]
+    const hasHour = (r: { load_hour?: number | null }) => r.load_hour != null
+    expect(skipLoadStep(rows, "A", hasHour)).toBe(true)
+    expect(skipLoadStep(rows, "B", hasHour)).toBe(false)
+    expect(skipLoadStep(rows, "C", hasHour)).toBe(false)
+    expect(skipLoadStep(rows, "D", hasHour)).toBe(false)
+    expect(topHours(rows, "A")).toEqual([7, 18])
+    expect(topHours(rows, "B")).toEqual([7, 9])
+    expect(hourLabel(9)).toBe("09시")
+  })
+
+  it("거래처 글: 날짜 아래 상차 시간, 그 아래 경로·물량", async () => {
+    const { buildDispatchInfo } = await import("@/lib/memos")
+    const text = buildDispatchInfo({
+      dispatch_date: "2026-12-10",
+      load_hour: 9,
+      origin: "인천",
+      destination: "이천",
+      cargo_note: "냉동3p",
+      weight_ton: null,
+      cargo_box_type: null,
+      pallet_count: null,
+      plate_no_snapshot: "인천83사9688",
+      driver_name_snapshot: "지병수",
+      driver_phone_snapshot: "010-5121-4888",
+      freight_amount: 300000,
+    } as never)
+    expect(text.split("\n").slice(0, 4)).toEqual(["[12월 10일 목요일]", "09시", "인천 - 이천", "냉동3p"])
   })
 })
