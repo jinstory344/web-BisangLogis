@@ -360,6 +360,8 @@ export type InvoicePartyRow = BaseColumns & {
   biz_item: string | null
   contact_email: string | null
   memo: string | null
+  /** 사업자등록증 등 사진의 저장소 경로(버킷 invoice-party-photos) */
+  photo_paths: string[]
 }
 
 /** 텔레그램 봇 "버튼 배차"의 진행 중 상태(서버 전용, 임시). data 모양은 lib/telegram/dispatch-draft.ts */

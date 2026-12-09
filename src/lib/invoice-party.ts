@@ -23,11 +23,11 @@ export function invoicePartyKey(name: string): string {
 }
 
 export const INVOICE_PARTY_COLUMNS =
-  "id, name, name_key, biz_no, ceo_name, address, biz_type, biz_item, contact_email"
+  "id, name, name_key, biz_no, ceo_name, address, biz_type, biz_item, contact_email, photo_paths"
 
 export type TaxInvoiceParty = Pick<
   InvoicePartyRow,
-  "id" | "name" | "name_key" | "biz_no" | "ceo_name" | "address" | "biz_type" | "biz_item" | "contact_email"
+  "id" | "name" | "name_key" | "biz_no" | "ceo_name" | "address" | "biz_type" | "biz_item" | "contact_email" | "photo_paths"
 >
 
 /** 계산서에 넣을 받는 곳 정보 (거래처든 청구처든 같은 모양) */

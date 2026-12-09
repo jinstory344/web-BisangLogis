@@ -9,6 +9,7 @@ import {
   invoicePartyKey,
   type InvoicePartyFormValues,
 } from "@/lib/invoice-party"
+import { removePartyPhoto } from "@/lib/invoice-party-photos"
 import { createClient } from "@/lib/supabase/server"
 
 /**
@@ -169,4 +170,17 @@ export async function updateSaleBillingNameAction(
   refresh()
   revalidatePath(`/sales/${saleId}`)
   return { error: null }
+}
+
+/** 붙여 둔 사업자등록증 사진 하나 떼기(저장소 파일도 지움) */
+export async function removeInvoicePartyPhotoAction(partyId: string, path: string): Promise<InvoicePartyActionResult> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return { error: "다시 로그인해 주세요" }
+  const result = await removePartyPhoto(partyId, path)
+  if (result.error) return { error: result.error }
+  refresh()
+  return { error: null, id: partyId }
 }

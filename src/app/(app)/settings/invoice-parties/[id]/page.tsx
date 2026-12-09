@@ -3,9 +3,11 @@ import { notFound } from "next/navigation"
 
 import { FormPageHeader } from "@/components/form/form-page-header"
 import { INVOICE_PARTY_COLUMNS, invoicePartyToFormValues } from "@/lib/invoice-party"
+import { signPartyPhotos } from "@/lib/invoice-party-photos"
 import { createClient } from "@/lib/supabase/server"
 
 import { PartyEditPage } from "../party-edit-page"
+import { PartyPhotos } from "../party-photos"
 
 export const metadata: Metadata = {
   title: "청구처 사업자 정보 · 비상로지스",
@@ -25,6 +27,7 @@ export default async function EditInvoicePartyPage({ params }: { params: Promise
     .maybeSingle()
   if (error) throw new Error(`청구처를 못 읽었어요: ${error.message}`)
   if (!party) notFound()
+  const photos = await signPartyPhotos(party.photo_paths)
 
   return (
     <div className="px-4 pb-8 md:p-6">
@@ -33,6 +36,7 @@ export default async function EditInvoicePartyPage({ params }: { params: Promise
         <p className="px-1 text-xs text-muted-foreground">
           이름을 바꾸면 매출의 청구처 이름과 같아야(띄어쓰기·(주) 무시) 계산서에 채워져요.
         </p>
+        <PartyPhotos partyId={party.id} photos={photos} />
         <PartyEditPage partyId={party.id} partyName={party.name} initial={invoicePartyToFormValues(party)} />
       </div>
     </div>

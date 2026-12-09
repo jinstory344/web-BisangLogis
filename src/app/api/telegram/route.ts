@@ -10,6 +10,7 @@ import { allowedChatIds, callTelegram, safeEqual, webhookSecret } from "@/lib/te
 import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/telegram/dispatch-draft"
 import { looksLikeBizInfo } from "@/lib/biz-info-paste"
 import { handleBizCallback, startBizInfo } from "@/lib/telegram/biz-info"
+import { handleBizPhotoCallback, startBizPhoto } from "@/lib/telegram/biz-photo"
 import { handleExpenseCallback, handleExpenseText, startExpenseDraft } from "@/lib/telegram/expense-draft"
 import { handleSaleCallback, handleSaleText, isMyPlate, startSaleDraft } from "@/lib/telegram/sale-draft"
 import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
@@ -39,6 +40,7 @@ const HELP = [
   "· 등록되면 거래처·오더자에게 보낼 글(내 차량 정보)이 바로 와요",
   "",
   "🧾 사업자 정보 글을 붙여넣으면(사진은 글자를 길게 눌러 복사) 청구처 사업자 정보로 저장 + 청구처 빈 매출에 연결",
+  "📷 글자 복사가 안 되는 사진은 그대로 보내면 → 청구처를 골라 사진을 붙여 둬요(계산서 화면에서 보며 입력)",
   "",
   "💸 버튼 지출: 'ㅈ' 한 글자 → 항목 → 세부 항목 → 금액(숫자만, 주유는 8,50 = 8만·50리터) → 결제(카드·일시불/할부)·날짜 → [등록]",
   "",
@@ -84,7 +86,13 @@ const HELP = [
 ].join("\n")
 
 type TelegramUpdate = {
-  message?: { chat: { id: number }; text?: string }
+  message?: {
+    chat: { id: number }
+    text?: string
+    caption?: string
+    photo?: { file_id: string; width: number; height: number }[]
+    document?: { file_id: string; mime_type?: string }
+  }
   callback_query?: {
     id: string
     data?: string
@@ -291,7 +299,9 @@ export async function POST(request: Request) {
           ? await handleSaleCallback(chatId, query)
           : data.startsWith("e")
             ? await handleExpenseCallback(chatId, query)
-            : data.startsWith("b")
+            : data.startsWith("bp:")
+              ? await handleBizPhotoCallback(chatId, query)
+              : data.startsWith("b")
               ? await handleBizCallback(chatId, query)
               : await handleDraftCallback(chatId, query)
         const replied = Date.now() - started
@@ -311,6 +321,19 @@ export async function POST(request: Request) {
       } else {
         await handleCancel(query)
       }
+      return NextResponse.json({ ok: true })
+    }
+
+    // 사업자등록증 사진(글자 복사가 안 될 때) → 어느 청구처인지 골라 사진을 붙여 둔다
+    const photos = update.message?.photo
+    const doc = update.message?.document
+    if ((photos && photos.length > 0) || doc?.mime_type?.startsWith("image/")) {
+      const largest = photos && photos.length > 0 ? photos[photos.length - 1] : null
+      await startBizPhoto(chatId, {
+        fileId: largest ? largest.file_id : doc!.file_id,
+        contentType: largest ? "image/jpeg" : doc!.mime_type!,
+        caption: update.message?.caption ?? null,
+      })
       return NextResponse.json({ ok: true })
     }
 

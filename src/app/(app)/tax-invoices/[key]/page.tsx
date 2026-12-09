@@ -7,6 +7,7 @@ import { formatMonthDay, getMonthRange, getTodayInSeoul, toSeoulDate } from "@/l
 import { formatKRW } from "@/lib/money"
 import { createClient } from "@/lib/supabase/server"
 import { invoicePartyFormDefaults, invoicePartyToFormValues } from "@/lib/invoice-party"
+import { signPartyPhotos, type PartyPhoto } from "@/lib/invoice-party-photos"
 import {
   parseTaxKey,
   taxCopyFields,
@@ -21,6 +22,7 @@ import { BillingNameForm } from "./billing-name-form"
 import { CopyFieldList } from "./copy-field-list"
 import { IssueButton } from "./issue-button"
 import { PartyInfoToggle } from "./party-info-toggle"
+import { PartyPhotos } from "../../settings/invoice-parties/party-photos"
 
 export const metadata: Metadata = {
   title: "계산서 · 비상로지스",
@@ -61,6 +63,7 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
   }
   const today = getTodayInSeoul()
   const item = taxItemsFromData(data, today).find((i) => i.key === key)
+  const photos = item?.recipient.kind === "PARTY" ? await signPartyPhotos(item.recipient.party.photo_paths) : []
 
   return (
     <div className="px-4 pb-8 md:p-6">
@@ -89,7 +92,7 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
               <h2 className="text-lg leading-snug font-semibold break-keep">{taxItemTitle(item)}</h2>
             </div>
 
-            <RecipientSection item={item} />
+            <RecipientSection item={item} photos={photos} />
 
             <CopyFieldList fields={taxCopyFields(item)} />
 
@@ -136,7 +139,7 @@ const WARN_BOX = "rounded-lg border border-destructive/40 bg-destructive/10 p-3 
  * - 청구처 사업자 정보로 채웠으면 [고치기]
  * - 거래처(연결·같은 이름) 정보에 빈 칸이 있으면 거래처 수정 링크
  */
-function RecipientSection({ item }: { item: TaxInvoiceItem }) {
+function RecipientSection({ item, photos }: { item: TaxInvoiceItem; photos: PartyPhoto[] }) {
   const recipient = item.recipient
   const sale = item.sales[0]
 
@@ -180,8 +183,9 @@ function RecipientSection({ item }: { item: TaxInvoiceItem }) {
             ? "청구처 사업자 정보에 빈 칸이 있어요"
             : "청구처 사업자 정보로 채웠어요"}
         </p>
+        <PartyPhotos partyId={recipient.party.id} photos={photos} />
         <PartyInfoToggle
-          label="사업자 정보 고치기"
+          label={photos.length > 0 && item.missingFields.length > 0 ? "사진 보고 칸 채우기" : "사업자 정보 고치기"}
           variant="outline"
           partyId={recipient.party.id}
           initial={invoicePartyToFormValues(recipient.party)}

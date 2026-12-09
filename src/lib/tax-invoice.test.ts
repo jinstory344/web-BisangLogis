@@ -316,6 +316,7 @@ describe("받을 곳 정하기 (청구처 매출)", () => {
     biz_type: "운수업",
     biz_item: "주선",
     contact_email: "m@m.kr",
+    photo_paths: [],
     ...overrides,
   })
 
