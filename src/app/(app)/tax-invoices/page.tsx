@@ -62,6 +62,7 @@ export default async function TaxInvoicesPage({
       <div className="flex flex-col gap-3">
         <ListPageHead
           title="계산서"
+          titleBarClassName="bg-red-400"
           viewTabs={
             <nav aria-label="보기" className="-mx-4 grid grid-cols-3 border-b px-2">
               {TAX_INVOICE_TABS.map((t) => {

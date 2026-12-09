@@ -49,7 +49,9 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
     return (
       <div className="px-4 pb-8 md:p-6">
         <div className="mx-auto flex max-w-lg flex-col gap-4">
-          <FormPageHeader title="계산서" backHref="/tax-invoices" backLabel="목록" />
+          <div className="pt-6 md:pt-0">
+            <FormPageHeader title="계산서" backHref="/tax-invoices" backLabel="목록" barClassName="bg-red-400" />
+          </div>
           <p className="text-sm text-destructive">
             계산서를 불러오지 못했어요: {error instanceof Error ? error.message : "알 수 없는 오류"}
           </p>
@@ -63,7 +65,10 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
   return (
     <div className="px-4 pb-8 md:p-6">
       <div className="mx-auto flex max-w-lg flex-col gap-4">
-        <FormPageHeader title="계산서" backHref="/tax-invoices" backLabel="목록" />
+        {/* 목록 화면처럼 위에 여백을 두고 고정 — 아이폰 시계줄 밑에서 흐려 보이지 않게 */}
+        <div className="sticky top-0 z-30 -mx-4 bg-background px-4 pt-6 pb-1 md:static md:pt-0">
+          <FormPageHeader title="계산서" backHref="/tax-invoices" backLabel="목록" barClassName="bg-red-400" />
+        </div>
 
         {!item ? (
           <p className="py-12 text-center text-sm text-muted-foreground">

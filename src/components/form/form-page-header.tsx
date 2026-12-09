@@ -1,15 +1,20 @@
 import { ChevronLeft, X } from "lucide-react"
 import Link from "next/link"
 
+import { PageTitle } from "@/components/layout/page-title"
+
 /** 등록·수정 화면 머리: 매출·지출 등록 화면과 같은 모양 (‹ 돌아갈 곳 · 제목 · ✕) */
 export function FormPageHeader({
   title,
   backHref,
   backLabel,
+  barClassName,
 }: {
   title: string
   backHref: string
   backLabel: string
+  /** 제목 밑 짧은 색 줄 (목록 화면 제목과 같은 모양). 없으면 예전처럼 제목만. */
+  barClassName?: string
 }) {
   return (
     <header className="grid grid-cols-[1fr_auto_1fr] items-center">
@@ -20,7 +25,11 @@ export function FormPageHeader({
         <ChevronLeft className="size-6" />
         {backLabel}
       </Link>
-      <h1 className="text-lg font-semibold">{title}</h1>
+      {barClassName ? (
+        <PageTitle title={title} barClassName={barClassName} />
+      ) : (
+        <h1 className="text-lg font-semibold">{title}</h1>
+      )}
       <Link
         href={backHref}
         aria-label="닫기"
