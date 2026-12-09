@@ -130,7 +130,7 @@ export async function saveDispatch(chatId: number, d: ParsedDispatch): Promise<s
  * 여러 줄 <code>로 보낸다 — 글 아무 데나 누르면 전체가 복사된다.
  * 256자 이하면 [📋 전체 복사] 버튼도 붙인다(텔레그램 버튼 복사 한도).
  */
-function copyMessage(chatId: number, title: string, body: string): Record<string, unknown> {
+export function copyMessage(chatId: number, title: string, body: string): Record<string, unknown> {
   return {
     chat_id: chatId,
     text: `${escapeHtml(title)}\n<code>${escapeHtml(body)}</code>`,

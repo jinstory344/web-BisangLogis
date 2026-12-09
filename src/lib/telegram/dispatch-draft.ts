@@ -124,20 +124,20 @@ async function loadHistory(supabase: Admin, clientId: string | null): Promise<Hi
   return data
 }
 
-const won = (n: number) => {
+export const won = (n: number) => {
   if (n % 10_000 === 0) return `${n / 10_000}만`
   if (n % 1_000 === 0 && n >= 10_000) return `${(n / 10_000).toFixed(1).replace(/\.0$/, "")}만`
   return `${n.toLocaleString("ko-KR")}원`
 }
 const WEEK = ["일", "월", "화", "수", "목", "금", "토"]
 
-function shiftDay(today: string, days: number): string {
+export function shiftDay(today: string, days: number): string {
   const d = new Date(`${today}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + days)
   return d.toISOString().slice(0, 10)
 }
 
-function dayLabel(date: string): string {
+export function dayLabel(date: string): string {
   const weekday = WEEK[new Date(`${date}T00:00:00Z`).getUTCDay()]
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}(${weekday})`
 }
@@ -159,9 +159,9 @@ function dropText(d: DraftData): string {
 
 // ───────── 화면(메시지 + 버튼) ─────────
 
-type Button = { text: string; callback_data: string }
+export type Button = { text: string; callback_data: string }
 
-function rows(buttons: Button[], perRow: number): Button[][] {
+export function rows(buttons: Button[], perRow: number): Button[][] {
   const out: Button[][] = []
   for (let i = 0; i < buttons.length; i += perRow) out.push(buttons.slice(i, i + perRow))
   return out
@@ -543,7 +543,7 @@ async function finish(chatId: number, d: DraftData, date: string) {
   await edit(savedId ? "✅ 등록했어요 (아래)" : "⚠️ 등록하지 못했어요 (아래 안내)")
 }
 
-async function saveDraft(supabase: Admin, id: number, d: DraftData) {
+export async function saveDraft(supabase: Admin, id: number, d: DraftData) {
   await supabase
     .from("telegram_dispatch_drafts")
     .update({ data: d as unknown as Record<string, unknown>, updated_at: new Date().toISOString() })
@@ -652,7 +652,7 @@ export type CallbackResult = {
   later?: () => Promise<void>
 }
 
-const NONE: CallbackResult = { reply: null }
+export const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
@@ -873,7 +873,7 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
 }
 
 /** "평택-이천" 또는 두 줄 → [상차지, 하차지] */
-function parseRouteText(lines: string[]): [string, string] | null {
+export function parseRouteText(lines: string[]): [string, string] | null {
   if (lines.length >= 2) return [lines[0], lines[1]]
   const parts = (lines[0] ?? "")
     .split(ROUTE_SPLIT)
@@ -897,6 +897,8 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
     .limit(1)
   // 가장 최근 초안이 글을 기다리는 중일 때만 (예전 초안이 가져가지 않게)
   const row = rowsFound?.[0]
+  // 매출 버튼 초안은 sale-draft가 처리한다
+  if ((row?.data as { kind?: string } | undefined)?.kind === "sale") return false
   const waiting = row ? (row.data as unknown as DraftData).step : null
   if (
     !row ||

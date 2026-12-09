@@ -3,13 +3,10 @@ import { revalidatePath } from "next/cache"
 import { after, NextResponse } from "next/server"
 
 import { getTodayInSeoul } from "@/lib/date"
-import { formatKRW, isVatExemptForPayment } from "@/lib/money"
+import { formatKRW } from "@/lib/money"
 import { sortCardNames } from "@/lib/constants/expense-cards"
 import { formatLiters } from "@/lib/fuel"
-import {
-  EXPENSE_PAYMENT_METHOD_LABELS,
-  PAYMENT_METHOD_LABELS,
-} from "@/lib/constants/payment-method"
+import { EXPENSE_PAYMENT_METHOD_LABELS } from "@/lib/constants/payment-method"
 import { softDelete } from "@/lib/soft-delete/soft-delete"
 import { createAdminClient } from "@/lib/supabase/admin"
 import {
@@ -19,13 +16,15 @@ import {
   webhookSecret,
 } from "@/lib/telegram/bot"
 import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/telegram/dispatch-draft"
+import { handleSaleCallback, handleSaleText, isMyPlate, startSaleDraft } from "@/lib/telegram/sale-draft"
 import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
 import { parseDispatchLines } from "@/lib/telegram/parse-dispatch"
 import { saveDispatch, sendMemoBody } from "@/lib/telegram/save-dispatch"
+import { loadMyVehicle, saveSale } from "@/lib/telegram/save-sale"
 import { shortcutGuide, smsForwardToken } from "@/lib/telegram/sms-forward"
-import { handleTaxCallback, notifyTaxInvoiceForSale } from "@/lib/telegram/tax-invoice"
+import { handleTaxCallback } from "@/lib/telegram/tax-invoice"
 import { parseExpenseLines } from "@/lib/telegram/parse-expense"
-import { detectKind, normalizeLeadingDate, parseSaleLines, type ParsedSale } from "@/lib/telegram/parse-sale"
+import { detectKind, normalizeLeadingDate, parseSaleLines } from "@/lib/telegram/parse-sale"
 
 export const dynamic = "force-dynamic"
 
@@ -38,6 +37,10 @@ const HELP = [
   "· 기사 운임에 수수료 있는 거래처는 지난 수수료를 더해 청구 운임으로",
   "· 등록되면 거래처에 보낼 글과 기사에게 보낼 글(배차메모)이 바로 와요",
   "· 📱 '단축어'라고 보내면 기사 문자를 자동으로 넘기는 아이폰 설정을 알려 줘요",
+  "",
+  "💰 버튼 매출: 'ㅁ' 한 글자 → 거래처나 출처(지인·카톡·24시) → 상차지 → 하차지 → 금액(공급가, 숫자만) → 지불·날짜 → [등록]",
+  "· 내 정보(이름·차량번호·연락처)를 붙여넣으면 외부 오더 매출로 시작해요",
+  "· 등록되면 거래처·오더자에게 보낼 글(내 차량 정보)이 바로 와요",
   "",
   "🎤 말로 한 줄에 넣어도 돼요 (키보드 마이크):",
   "매출 평택에서 이천까지 15만 원 현금",
@@ -113,30 +116,6 @@ async function askAgain(chatId: number, error: string) {
   await sendText(chatId, `❓ ${error}\n\n등록하지 않았어요. 고쳐서 다시 보내 주세요.`)
 }
 
-function saleSummary(sale: ParsedSale, vat: number, duplicate: boolean): string {
-  const source = [sale.source_major, sale.source_sub, sale.source_minor].filter(Boolean).join(" · ")
-  return [
-    `✅ 매출 등록 (${shortDate(sale.sale_date)})`,
-    `${sale.origin} → ${sale.destination}`,
-    source
-      ? `출처: ${source}${sale.contact_name ? ` · 담당자 ${sale.contact_name}` : ""}${sale.contact_phone ? ` ${sale.contact_phone}` : ""}`
-      : null,
-    sale.billing_entity_name ? `사업자 정보: ${sale.billing_entity_name}` : null,
-    `공급가액 ${sale.supply_amount.toLocaleString("ko-KR")} + 세액 ${vat.toLocaleString("ko-KR")} = ${formatKRW(sale.supply_amount + vat)}`,
-    `${PAYMENT_METHOD_LABELS[sale.payment_method]} · 미입금`,
-    sale.cargo_note || sale.weight_ton !== null
-      ? `물량: ${[sale.cargo_note, sale.weight_ton !== null ? `${sale.weight_ton}톤` : null].filter(Boolean).join(" · ")}`
-      : null,
-    sale.memo ? `비고: ${sale.memo}` : null,
-    duplicate ? "⚠️ 같은 날·같은 구간·같은 금액 매출이 이미 있어요. 실수면 [취소]를 눌러 주세요." : null,
-    sale.payment_method === "TAX_INVOICE" && !sale.client_id && !sale.billing_entity_name?.trim()
-      ? "⚠️ 청구처가 비어 있어요. 계산서 화면에서 넣어 주세요."
-      : null,
-  ]
-    .filter((line) => line !== null)
-    .join("\n")
-}
-
 async function handleSale(chatId: number, lines: string[]) {
   const supabase = createAdminClient()
   const [sourcesRes, clientsRes] = await Promise.all([
@@ -151,74 +130,7 @@ async function handleSale(chatId: number, lines: string[]) {
     clients: clientsRes.data,
   })
   if (!parsed.ok) return askAgain(chatId, parsed.error)
-  const sale = parsed.value
-
-  // 담당자 번호를 안 썼으면 그 거래처에 등록된 같은 이름의 담당자 번호로 채운다(매출 판에서 바로 전화)
-  if (sale.client_id && sale.contact_name && !sale.contact_phone) {
-    const { data: contacts } = await supabase
-      .from("client_contacts")
-      .select("name, phone")
-      .eq("client_id", sale.client_id)
-      .is("deleted_at", null)
-    const key = (v: string) => v.replace(/\s/g, "")
-    sale.contact_phone =
-      contacts?.find((c) => c.phone && key(c.name) === key(sale.contact_name ?? ""))?.phone ?? null
-  }
-
-  // 오더자(카톡·지인 등) 번호를 안 썼으면 같은 출처·같은 오더자의 최근 매출에 적힌 번호로 채운다
-  if (!sale.client_id && sale.source_major && sale.source_minor && !sale.contact_phone) {
-    const { data: prev } = await supabase
-      .from("sales")
-      .select("order_contact_phone")
-      .is("deleted_at", null)
-      .eq("source_major", sale.source_major)
-      .eq("source_minor", sale.source_minor)
-      .not("order_contact_phone", "is", null)
-      .order("sale_date", { ascending: false })
-      .limit(1)
-    sale.contact_phone = prev?.[0]?.order_contact_phone ?? null
-  }
-
-  const { count } = await supabase
-    .from("sales")
-    .select("id", { count: "exact", head: true })
-    .is("deleted_at", null)
-    .eq("sale_date", sale.sale_date)
-    .eq("origin", sale.origin)
-    .eq("destination", sale.destination)
-    .eq("supply_amount", sale.supply_amount)
-
-  const isVatExempt = isVatExemptForPayment(sale.payment_method)
-  const { data: id, error } = await supabase.rpc("create_sale", {
-    p_sale_date: sale.sale_date,
-    p_origin: sale.origin,
-    p_destination: sale.destination,
-    p_supply_amount: sale.supply_amount,
-    p_is_vat_exempt: isVatExempt,
-    p_payment_method: sale.payment_method,
-    p_source_major: sale.source_major,
-    p_source_minor: sale.source_minor,
-    p_source_note: null,
-    p_memo: sale.memo,
-    p_billing_entity_name: sale.billing_entity_name,
-    p_client_id: sale.client_id,
-    p_source_sub: sale.source_sub,
-    p_cargo_note: sale.cargo_note,
-    p_weight_ton: sale.weight_ton,
-    p_contact_name: sale.contact_name,
-    p_order_contact_phone: sale.contact_phone,
-  })
-  if (error || !id) {
-    await sendText(chatId, `⚠️ 저장하지 못했어요: ${error?.message ?? "알 수 없는 오류"}`)
-    return
-  }
-  refreshApp("sales")
-
-  // 세액 계산은 create_sale과 같은 규칙(반올림 10%)
-  const vat = isVatExempt ? 0 : Math.floor((sale.supply_amount + 5) / 10)
-  await sendText(chatId, saleSummary(sale, vat, (count ?? 0) > 0), cancelButton("sales", id))
-  // 세금계산서 발행할 것이면 알림(실패해도 등록은 그대로)
-  await notifyTaxInvoiceForSale(id)
+  await saveSale(chatId, parsed.value)
 }
 
 async function handleExpense(chatId: number, lines: string[]) {
@@ -417,12 +329,14 @@ export async function POST(request: Request) {
         await callTelegram("answerCallbackQuery", { callback_query_id: query.id })
       } else if (data.startsWith("tax:")) {
         await handleTaxCallback(query)
-      } else if (data.startsWith("d")) {
+      } else if (data.startsWith("d") || data.startsWith("s")) {
         // 버튼 배차: 버튼의 빙글빙글은 받자마자 멈추고, 화면 고치기는 웹훅 응답에 실어 보낸다(텔레그램 왕복 한 번 절약)
         // 텔레그램에 답(answerCallbackQuery)과 저장 같은 오래 걸리는 일은 응답을 보낸 뒤(after) 뒤에서 한다.
         const started = Date.now()
         const answered = callTelegram("answerCallbackQuery", { callback_query_id: query.id }).catch(() => null)
-        const { reply, later } = await handleDraftCallback(chatId, query)
+        const { reply, later } = data.startsWith("s")
+          ? await handleSaleCallback(chatId, query)
+          : await handleDraftCallback(chatId, query)
         const replied = Date.now() - started
         after(async () => {
           await answered
@@ -461,7 +375,10 @@ export async function POST(request: Request) {
     }
     // 종류 바로 아래 "1123"·"11 23"은 날짜(11/23)로
     const body = normalizeLeadingDate(lines.slice(1))
-    if (kind === "sale") {
+    if (lines.length === 1 && ["ㅁ", "매", "매출", "ㅁㅊ"].includes(lines[0].replace(/\s/g, ""))) {
+      // 'ㅁ' 한 글자 → 버튼 매출(거래처·출처 고르기부터)
+      await startSaleDraft(chatId, null)
+    } else if (kind === "sale") {
       await handleSale(chatId, body)
     } else if (kind === "expense") {
       await handleExpense(chatId, body)
@@ -469,10 +386,12 @@ export async function POST(request: Request) {
       await handleDispatch(chatId, body)
     } else if (kind === null && hasPlate(lines.join("\n"))) {
       // 기사가 보낸 문자(이름·차량번호·연락처·경로·운임)를 그대로 붙여넣음 → 버튼으로 거래처·경로·날짜
+      // 내 차량번호(메모 "내 차량정보")면 외부 오더 매출로
       const driver = parseDriverText(lines, getTodayInSeoul())
-      if (driver) await startDispatchDraft(chatId, driver)
-      else await sendText(chatId, HELP)
-    } else if (kind === null && (await handleDraftText(chatId, lines))) {
+      if (!driver) await sendText(chatId, HELP)
+      else if (isMyPlate(driver.plateNo, (await loadMyVehicle())?.plateNo ?? null)) await startSaleDraft(chatId, driver)
+      else await startDispatchDraft(chatId, driver)
+    } else if (kind === null && ((await handleSaleText(chatId, lines)) || (await handleDraftText(chatId, lines)))) {
       // 버튼 배차가 경로·운임을 기다리던 중
     } else {
       await sendText(chatId, HELP)
