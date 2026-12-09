@@ -372,7 +372,7 @@ describe("상차 시간·물량 단계", () => {
       { ...base, client_id: "A", load_hour: 7, load_minute: null },
     ]
     expect(topTimes(rows, "A")).toEqual([420, 570])
-    expect(topTimes(rows, "Z")).toEqual([420, 1080])
+    expect(topTimes(rows, "Z")).toEqual([])
     expect(timeLabel(9, 30)).toBe("09시 30분")
     expect(timeLabel(9, 5)).toBe("09시 05분")
     expect(timeLabel(9, null)).toBe("09시")

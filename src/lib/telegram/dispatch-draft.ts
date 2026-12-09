@@ -55,6 +55,7 @@ type Step =
   | "amount"
   | "contact"
   | "time"
+  | "minute"
   | "cargo"
   | "pallet"
   | "date"
@@ -109,8 +110,8 @@ type DraftData = {
   loadHour?: number | null
   /** 상차 분(0~59, 없으면 정각) */
   loadMinute?: number | null
-  /** 시간 화면에서 먼저 고른 분(시 버튼에 붙는다) */
-  pickMinute?: number
+  /** 고른 시(다음은 분 화면) */
+  pickHour?: number
   /** 상차 시간·물량을 정했음(표기 안함 포함) — 다시 묻지 않는다 */
   timeSet?: boolean
   cargoSet?: boolean
@@ -347,37 +348,52 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
         ],
       }
     case "time": {
-      const times = d.times ?? (d.hours ?? [7, 18]).map((h) => h * 60)
+      const times = d.times ?? []
       const chosen = d.timeSet && d.loadHour != null ? d.loadHour * 60 + (d.loadMinute ?? 0) : null
-      const timeButton = (t: number, text: string): Button => ({
-        text: `${chosen === t ? "✅ " : ""}${text}`,
-        callback_data: `dqt:${id}:${t}`,
+      const hourButton = (h: number): Button => ({
+        text: `${d.timeSet && d.loadHour === h ? "✅ " : ""}${hourLabel(h)}`,
+        callback_data: `dqh:${id}:${h}`,
       })
-      const minute = d.pickMinute ?? 0
-      const pad = (n: number) => String(n).padStart(2, "0")
       return {
         text: [
           ...head,
           "",
-          minute
-            ? `⏰ ${minute}분 — 시를 눌러 주세요.`
-            : "⏰ 상차 시간을 골라 주세요. (분이 있으면 분을 먼저, 또는 9:30처럼 보내기)",
+          times.length > 0
+            ? "⏰ 상차 시간: 지난번 시각을 누르거나, 시를 고르면 분을 골라요. (9:30처럼 보내도 돼요)"
+            : "⏰ 상차 시간: 시를 고르면 분을 골라요. (9:30처럼 보내도 돼요)",
         ].join("\n"),
         keyboard: [
-          ...(minute ? [] : [times.map((t) => timeButton(t, timeLabel(Math.floor(t / 60), t % 60)))]),
-          [0, 10, 20, 30, 40, 50].map((m) => ({
-            text: `${m === minute ? "✅ " : ""}${m ? `${m}분` : "정각"}`,
-            callback_data: `dm:${id}:${m}`,
-          })),
-          ...(d.allHours || minute
+          ...rows(
+            times.map((t) => ({
+              text: `${chosen === t ? "✅ " : ""}${timeLabel(Math.floor(t / 60), t % 60)}`,
+              callback_data: `dqt:${id}:${t}`,
+            })),
+            3
+          ),
+          ...(d.allHours
             ? rows(
-                Array.from({ length: 24 }, (_, h) =>
-                  timeButton(h * 60 + minute, minute ? `${pad(h)}:${pad(minute)}` : hourLabel(h))
-                ),
+                Array.from({ length: 24 }, (_, h) => hourButton(h)),
                 6
               )
-            : [[{ text: "다른 시간 ▾", callback_data: `dqa:${id}` }]]),
+            : [[hourButton(7), hourButton(18), { text: "다른 시간 ▾", callback_data: `dqa:${id}` }]]),
           [{ text: "표기 안함", callback_data: `dq:${id}:${NO_VALUE}` }],
+          [stop],
+        ],
+      }
+    }
+    case "minute": {
+      const h = d.pickHour ?? 0
+      const minuteButton = (m: number): Button => ({
+        text: m ? `${hourLabel(h)} ${m}분` : `${hourLabel(h)} 정각`,
+        callback_data: `dm:${id}:${m}`,
+      })
+      return {
+        text: [...head, "", `⏰ ${hourLabel(h)} — 분을 골라 주세요. (다른 분은 숫자로: 5 → ${hourLabel(h)} 05분)`].join(
+          "\n"
+        ),
+        keyboard: [
+          ...rows([0, 10, 20, 30, 40, 50].map(minuteButton), 3),
+          [{ text: "◀ 시 다시 고르기", callback_data: `dqe:${id}` }],
           [stop],
         ],
       }
@@ -601,7 +617,6 @@ function setTime(d: DraftData, t: number) {
   d.loadMinute = t % 60 || null
   d.timeSet = true
   d.allHours = false
-  d.pickMinute = 0
   afterContact(d)
 }
 
@@ -794,7 +809,7 @@ export const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dm|dqa|dqe|dw|dwe|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dm|dqa|dqe|dw|dwe|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -969,7 +984,6 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       d.loadMinute = null
       d.timeSet = true
       d.allHours = false
-      d.pickMinute = 0
       afterContact(d)
       break
     }
@@ -978,9 +992,15 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       setTime(d, arg)
       break
     }
+    case "dqh":
+      if (arg < 0 || arg > 23) return NONE
+      d.pickHour = arg
+      d.allHours = false
+      d.step = "minute"
+      break
     case "dm":
-      if (![0, 10, 20, 30, 40, 50].includes(arg)) return NONE
-      d.pickMinute = arg
+      if (![0, 10, 20, 30, 40, 50].includes(arg) || d.pickHour === undefined || d.step !== "minute") return NONE
+      setTime(d, d.pickHour * 60 + arg)
       break
     case "dqa":
       d.allHours = !d.allHours
@@ -1088,7 +1108,8 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
       waiting !== "await_dest" &&
       waiting !== "amount" &&
       waiting !== "contact" &&
-      waiting !== "time")
+      waiting !== "time" &&
+      waiting !== "minute")
   ) {
     return false
   }
@@ -1119,8 +1140,11 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
       return true
     }
     setAmount(d, amount)
-  } else if (d.step === "time") {
-    const t = parseTimeText(lines[0])
+  } else if (d.step === "time" || d.step === "minute") {
+    // 분 화면에서 숫자 1~2자리만 보내면 그 시의 분으로
+    const onlyMinute = d.step === "minute" && /^\d{1,2}분?$/.test(lines[0].trim())
+    const m = onlyMinute ? Number(lines[0].trim().replace("분", "")) : null
+    const t = m !== null ? (m <= 59 ? (d.pickHour ?? 0) * 60 + m : null) : parseTimeText(lines[0])
     if (t === null) {
       await callTelegram("sendMessage", {
         chat_id: chatId,

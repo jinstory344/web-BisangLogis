@@ -59,7 +59,7 @@ export function timeLabel(hour: number, minute?: number | null): string {
   return minute ? `${hourLabel(hour)} ${String(minute).padStart(2, "0")}분` : hourLabel(hour)
 }
 
-/** 거래처에서 많이 쓴 상차 시각 2개(하루 중 분: 9시 30분 = 570). 없으면 07시·18시 */
+/** 거래처에서 한 번이라도 쓴 상차 시각(하루 중 분: 9시 30분 = 570), 많이 쓴 8개까지 시각 순. 없으면 [] */
 export function topTimes(history: HistoryRow[], clientId: string): number[] {
   const count = new Map<number, number>()
   for (const r of history) {
@@ -70,8 +70,7 @@ export function topTimes(history: HistoryRow[], clientId: string): number[] {
   const out = [...count.entries()]
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .map(([t]) => t)
-    .slice(0, 2)
-  for (const t of [7 * 60, 18 * 60]) if (out.length < 2 && !out.includes(t)) out.push(t)
+    .slice(0, 8)
   return out.sort((a, b) => a - b)
 }
 
