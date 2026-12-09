@@ -15,6 +15,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { formatPhoneNumber } from "@/lib/phone"
 import { CARGO_BOX_TYPE_LABELS } from "@/lib/constants/cargo-box-type"
 import { DROPOFF_TYPE_LABELS } from "@/lib/constants/dropoff-type"
 import { formatDateWithWeekday } from "@/lib/date"
@@ -49,7 +50,7 @@ function VehicleLine({ dispatch }: { dispatch: DispatchRow }) {
   if (!name && !phone && !plate) return <>차량 미정</>
   const parts: ReactNode[] = []
   if (name) parts.push(<span key="name" className="text-[13px] text-foreground">{name}</span>)
-  if (phone) parts.push(<span key="phone" className="text-foreground/75 tabular-nums">{phone}</span>)
+  if (phone) parts.push(<span key="phone" className="text-foreground/75 tabular-nums">{formatPhoneNumber(phone)}</span>)
   if (plate) parts.push(<span key="plate">{plate}</span>)
   return (
     <>
