@@ -75,7 +75,12 @@ type DraftData = {
   hospitals: string[]
   picked: number[]
   /** 날짜 선택(여러 날) 화면 */
-  pickDate?: boolean
+  /** 날짜 화면에서 펼친 고르기: 상차일(load) / 하차일(drop). 예전 초안은 true(=상차일) */
+  pickDate?: boolean | "load" | "drop"
+  /** 고른 상차일(없으면 기사 문자 날짜, 그것도 없으면 오늘) */
+  loadDate?: string
+  /** 하차일을 날짜로 고른 경우(상차 다음다음 날 이후) — 익착으로 저장하고 비고에 "하차 12/12(금)" */
+  dropDate?: string | null
   /** 담당자: 없음(조은물류처럼) / 자동(한 명) / 고르기(아토무역처럼) */
   contactMode?: ContactPlan["mode"]
   contacts?: { name: string; phone: string | null }[]
@@ -96,9 +101,10 @@ const DATE_BASE = 50
 const DATE_TYPED = 9
 const DATE_PAST = 7
 const DATE_FUTURE = 14
+/** 하차일 날짜 선택: 상차일부터 며칠 뒤까지 */
+const DROP_DAYS = 7
 const NO_CONTACT = 99
 
-const DROPOFF_LONG: Record<DropoffType, string> = { SAME_DAY: "당일 하차", NEXT_DAY: "익일 하차" }
 
 /** 배차 기록(최근 것 먼저). 거래처를 알면 그 거래처 것만 — 버튼마다 빠르게 */
 async function loadHistory(supabase: Admin, clientId: string | null): Promise<HistoryRow[]> {
@@ -134,6 +140,21 @@ function shiftDay(today: string, days: number): string {
 function dayLabel(date: string): string {
   const weekday = WEEK[new Date(`${date}T00:00:00Z`).getUTCDay()]
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}(${weekday})`
+}
+
+/** 상차일: 고른 날 → 기사 문자 날짜 → 오늘 */
+function loadDateOf(d: DraftData): string {
+  return d.loadDate ?? d.date ?? getTodayInSeoul()
+}
+
+/** 하차일: 날짜로 고른 날, 아니면 당착=상차일 / 익착=다음 날 */
+function dropDateOf(d: DraftData): string {
+  return d.dropDate ?? shiftDay(loadDateOf(d), d.dropoff === "NEXT_DAY" ? 1 : 0)
+}
+
+function dropText(d: DraftData): string {
+  if (d.dropDate) return `${dayLabel(d.dropDate)} 하차`
+  return `${d.dropoff === "NEXT_DAY" ? "익착" : "당착"} · ${dayLabel(dropDateOf(d))}`
 }
 
 // ───────── 화면(메시지 + 버튼) ─────────
@@ -281,44 +302,69 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
       }
     case "date": {
       const today = getTodayInSeoul()
-      const dayButton = (offset: number, label?: string): Button => {
-        const date = shiftDay(today, offset)
+      const load = loadDateOf(d)
+      const title = (text: string): Button[] => [{ text, callback_data: `dz:${id}` }]
+      const check = (on: boolean, text: string) => `${on ? "✅ " : ""}${text}`
+      const ask = ["", `📦 상차일: ${dayLabel(load)}`, `🚚 하차: ${dropText(d)}`, "", "맞으면 [등록]을 눌러 주세요."]
+
+      if (d.pickDate === "drop") {
+        const days = Array.from({ length: DROP_DAYS + 1 }, (_, n) => n)
         return {
-          text: label ? `${label} ${dayLabel(date)}` : dayLabel(date),
-          callback_data: `dt:${id}:${offset + DATE_BASE}`,
-        }
-      }
-      // 하차: 당일 / 익일을 눌러 고른다(고른 쪽에 ✅)
-      const dropoffRow: Button[] = (["SAME_DAY", "NEXT_DAY"] as const).map((type, i) => ({
-        text: `${d.dropoff === type ? "✅ " : ""}${DROPOFF_LONG[type]}`,
-        callback_data: `do:${id}:${i}`,
-      }))
-      const ask = `하차를 고르고, 상차 날짜를 누르면 등록돼요. (지금: ${DROPOFF_LONG[d.dropoff]})`
-      if (d.pickDate) {
-        const offsets = Array.from({ length: DATE_PAST + DATE_FUTURE + 1 }, (_, i) => i - DATE_PAST)
-        return {
-          text: [...head, "", ask].join("\n"),
+          text: [...head, ...ask.slice(0, 3), "", "🚚 하차일을 골라 주세요."].join("\n"),
           keyboard: [
-            dropoffRow,
+            title("🚚 하차일 (상차일부터)"),
             ...rows(
-              offsets.map((n) => dayButton(n, n === 0 ? "오늘" : undefined)),
-              3
+              days.map((n) => {
+                const date = shiftDay(load, n)
+                const label = n === 0 ? `당착 ${dayLabel(date)}` : n === 1 ? `익착 ${dayLabel(date)}` : dayLabel(date)
+                return { text: check(dropDateOf(d) === date, label), callback_data: `dj:${id}:${n}` }
+              }),
+              2
             ),
-            [{ text: "◂ 뒤로", callback_data: `dd:${id}` }, stop],
+            [{ text: "◂ 뒤로", callback_data: `dd:${id}:2` }, stop],
           ],
         }
       }
-      const typed =
-        d.date && ![-1, 0, 1].some((n) => shiftDay(today, n) === d.date)
-          ? [[{ text: `📅 문자 날짜 ${dayLabel(d.date)}`, callback_data: `dt:${id}:${DATE_TYPED}` }]]
-          : []
+      if (d.pickDate) {
+        const offsets = Array.from({ length: DATE_PAST + DATE_FUTURE + 1 }, (_, i) => i - DATE_PAST)
+        return {
+          text: [...head, ...ask.slice(0, 3), "", "📦 상차일을 골라 주세요."].join("\n"),
+          keyboard: [
+            title("📦 상차일"),
+            ...rows(
+              offsets.map((n) => {
+                const date = shiftDay(today, n)
+                const label = n === 0 ? `오늘 ${dayLabel(date)}` : n === 1 ? `내일 ${dayLabel(date)}` : dayLabel(date)
+                return { text: check(load === date, label), callback_data: `dt:${id}:${n + DATE_BASE}` }
+              }),
+              3
+            ),
+            [{ text: "◂ 뒤로", callback_data: `dd:${id}:2` }, stop],
+          ],
+        }
+      }
+      const tomorrow = shiftDay(today, 1)
+      const otherLoad = load !== today && load !== tomorrow
+      const custom = d.dropDate ?? null
       return {
-        text: [...head, "", ask].join("\n"),
+        text: [...head, ...ask].join("\n"),
         keyboard: [
-          dropoffRow,
-          ...typed,
-          [dayButton(-1, "어제"), dayButton(0, "오늘"), dayButton(1, "내일")],
-          [{ text: "📅 날짜 선택", callback_data: `dd:${id}` }],
+          title("📦 상차일"),
+          [
+            { text: check(load === today, `오늘 ${dayLabel(today)}`), callback_data: `dt:${id}:${DATE_BASE}` },
+            {
+              text: check(load === tomorrow, `내일 ${dayLabel(tomorrow)}`),
+              callback_data: `dt:${id}:${DATE_BASE + 1}`,
+            },
+            { text: otherLoad ? `✅ ${dayLabel(load)}` : "📅 날짜 선택", callback_data: `dd:${id}:0` },
+          ],
+          title("🚚 하차"),
+          [
+            { text: check(!custom && d.dropoff === "SAME_DAY", "당착"), callback_data: `do:${id}:0` },
+            { text: check(!custom && d.dropoff === "NEXT_DAY", "익착"), callback_data: `do:${id}:1` },
+            { text: custom ? `✅ ${dayLabel(custom)}` : "📅 날짜 선택", callback_data: `dd:${id}:1` },
+          ],
+          [{ text: "✅ 등록", callback_data: `dg:${id}` }],
           [changeRoute, changeClient],
           [stop],
         ],
@@ -466,13 +512,13 @@ function toParsed(d: DraftData, date: string): ParsedDispatch {
     driver_phone_snapshot: d.phone,
     freight_amount: d.freight,
     fee_amount: d.fee,
-    // 기사 문자의 나머지(날짜 등)는 비고에 넣지 않는다(사용자 요청)
-    memo: null,
+    // 기사 문자의 나머지(날짜 등)는 비고에 넣지 않는다(사용자 요청). 하차일을 날짜로 고른 경우만 비고에
+    memo: d.dropDate ? `하차 ${dayLabel(d.dropDate)}` : null,
   }
 }
 
 function finalSummary(d: DraftData, date: string): string[] {
-  return [...header({ ...d, step: "date" }), `날짜: ${dayLabel(date)} 상차 · ${DROPOFF_LONG[d.dropoff]}`]
+  return [...header({ ...d, step: "date" }), `상차 ${dayLabel(date)} · 하차 ${dropText({ ...d, loadDate: date })}`]
 }
 
 /**
@@ -610,7 +656,7 @@ const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dt|dd|do|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -642,13 +688,9 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
   d.amounts ??= []
   if (query.message) d.messageId = query.message.message_id
 
-  if (action === "dt") {
+  if (action === "dg") {
     if (d.step !== "date") return NONE
-    const today = getTodayInSeoul()
-    const offset = arg - DATE_BASE
-    const date =
-      arg === DATE_TYPED ? d.date : offset >= -DATE_PAST && offset <= DATE_FUTURE ? shiftDay(today, offset) : null
-    if (!date) return NONE
+    const date = loadDateOf(d)
     // 두 번 눌러도 한 건만: 초안을 먼저 지우고, 지운 쪽만 저장한다
     const { data: claimed } = await supabase.from("telegram_dispatch_drafts").delete().eq("id", id).select("id")
     if (!claimed || claimed.length === 0) return NONE
@@ -664,6 +706,9 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
         : null
     return { reply, later: () => finish(chatId, d, date) }
   }
+
+  // 제목 줄(📦 상차일 · 🚚 하차)은 누를 것이 아님
+  if (action === "dz") return NONE
 
   if (action === "dx") {
     await supabase.from("telegram_dispatch_drafts").delete().eq("id", id)
@@ -790,13 +835,36 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       d.step = "date"
       break
     }
-    case "dd":
-      d.pickDate = !d.pickDate
+    case "dt": {
+      // 상차일 고르기(등록은 [등록]으로)
+      if (d.step !== "date") return NONE
+      const offset = arg - DATE_BASE
+      const date =
+        arg === DATE_TYPED
+          ? d.date
+          : offset >= -DATE_PAST && offset <= DATE_FUTURE
+            ? shiftDay(getTodayInSeoul(), offset)
+            : null
+      if (!date) return NONE
+      d.loadDate = date
+      d.dropDate = null
+      d.pickDate = false
       break
-    case "do": {
-      const next: DropoffType = arg === 1 ? "NEXT_DAY" : arg === 0 ? "SAME_DAY" : d.dropoff
-      if (next === d.dropoff) return NONE
-      d.dropoff = next
+    }
+    case "dd":
+      d.pickDate = arg === 1 ? "drop" : arg === 2 ? false : "load"
+      break
+    case "do":
+      d.dropoff = arg === 1 ? "NEXT_DAY" : "SAME_DAY"
+      d.dropDate = null
+      d.pickDate = false
+      break
+    case "dj": {
+      // 하차일 날짜로: 당일 = 당착, 다음 날 = 익착, 그 뒤 = 익착 + 비고 "하차 12/12(금)"
+      if (arg < 0 || arg > DROP_DAYS) return NONE
+      d.dropoff = arg === 0 ? "SAME_DAY" : "NEXT_DAY"
+      d.dropDate = arg >= 2 ? shiftDay(loadDateOf(d), arg) : null
+      d.pickDate = false
       break
     }
   }
