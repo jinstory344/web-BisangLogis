@@ -45,6 +45,22 @@ export function rankCategories(
   }))
 }
 
+/**
+ * 첫 화면 세부 항목(주유비·요소수·식비…): 전체에서 많이 쓴 순으로 limit개.
+ * 안 쓴 항목은 빼고, 쓴 게 하나도 없으면 분류 목록 앞쪽.
+ */
+export function topMinors(categories: CategoryOption[], history: ExpenseHistoryRow[], limit = 9): CategoryOption[] {
+  const count = new Map<string, number>()
+  for (const row of history) {
+    const k = `${row.category_major}›${row.category_minor}`
+    count.set(k, (count.get(k) ?? 0) + 1)
+  }
+  const key = (c: CategoryOption) => `${c.major}›${c.minor}`
+  const used = categories.filter((c) => (count.get(key(c)) ?? 0) > 0)
+  const list = used.length > 0 ? used : categories
+  return [...list].sort((a, b) => (count.get(key(b)) ?? 0) - (count.get(key(a)) ?? 0)).slice(0, limit)
+}
+
 /** 할부 회차 줄은 한 건으로 — 1회차(또는 일시불)만 */
 function firstParts(history: ExpenseHistoryRow[]): ExpenseHistoryRow[] {
   return history.filter((r) => (r.installment_no ?? 1) === 1)

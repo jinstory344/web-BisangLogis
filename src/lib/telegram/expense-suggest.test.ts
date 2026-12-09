@@ -6,6 +6,7 @@ import {
   parseMonthsText,
   rankCards,
   rankCategories,
+  topMinors,
   recentAmounts,
   type ExpenseHistoryRow,
 } from "@/lib/telegram/expense-suggest"
@@ -94,5 +95,17 @@ describe("지출 버튼 후보", () => {
     expect(parseMonthsText("1")).toBeNull()
     expect(parseMonthsText("24")).toBeNull()
     expect(parseMonthsText("안녕")).toBeNull()
+  })
+
+  it("첫 화면 세부 항목: 쓴 것만 많이 쓴 순, 하나도 없으면 목록 앞쪽", () => {
+    expect(topMinors(categories, history)).toEqual([
+      { major: "차량", minor: "주유비" },
+      { major: "차량", minor: "정비" },
+      { major: "생활", minor: "식비" },
+    ])
+    expect(topMinors(categories, [], 2)).toEqual([
+      { major: "생활", minor: "식비" },
+      { major: "생활", minor: "통신" },
+    ])
   })
 })

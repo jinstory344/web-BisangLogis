@@ -250,3 +250,20 @@ describe("운임·수수료 쉼표 입력", () => {
     expect(parseFreightAndFee("3,30")).toBeNull()
   })
 })
+
+describe("기사 문자: 한 줄에 여러 값", () => {
+  it("'지병수 16P' / '인천 이천 26만'", async () => {
+    const { parseDriverText } = await import("@/lib/telegram/driver-text")
+    const parsed = parseDriverText(["인천83사9688", "지병수    16P", "01051214888", "인천   이천  26만"], "2026-12-09")
+    expect(parsed).toMatchObject({
+      plateNo: "인천83사9688",
+      driverName: "지병수",
+      phone: "010-5121-4888",
+      origin: "인천",
+      destination: "이천",
+      driverAmount: 260000,
+      cargoNote: "16p",
+    })
+    expect(parsed?.rest).toEqual([])
+  })
+})

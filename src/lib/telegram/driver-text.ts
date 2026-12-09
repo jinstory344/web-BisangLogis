@@ -39,6 +39,8 @@ const PHONE = /01\d[-\s.]?\d{3,4}[-\s.]?\d{4}/
 export const ROUTE_SPLIT = /\s*(?:->|→|➡|~|>)\s*|(?<=[가-힣)])\s*[-–—]\s*(?=[가-힣])/
 const NAME = /^[가-힣]{2,4}$/
 const NAME_SUFFIX = /\s*(?:기사님|기사|님)$/
+/** "16P", "16 파렛" — 파렛 수만 쓴 물량 */
+const PALLET = /^(\d{1,2})\s*(?:p|plt|파렛|파레트)$/i
 
 export function hasPlate(text: string): boolean {
   return PLATE.test(text)
@@ -129,6 +131,38 @@ export function parseDriverText(lines: string[], today: string): DriverText | nu
         continue
       }
     }
+    if (result.cargoNote === null) {
+      const pallet = line.match(PALLET)
+      if (pallet) {
+        result.cargoNote = `${pallet[1]}p`
+        continue
+      }
+    }
+    // 한 줄에 여러 값("지병수 16P", "인천 이천 26만"): 운임·파렛·물량 토막을 떼어 내고 남은 글로 계속
+    const tokens = line.split(/\s+/)
+    if (tokens.length >= 2) {
+      const kept: string[] = []
+      for (const token of tokens) {
+        if (result.driverAmount === null && /\d(?:만|원)$/.test(token)) {
+          const amount = parseDriverAmount(token)
+          if (amount !== null && amount >= 1000) {
+            result.driverAmount = amount
+            continue
+          }
+        }
+        if (result.cargoNote === null) {
+          const pallet = token.match(PALLET)
+          const load = pallet ? null : parseLoadLine(token)
+          if (pallet || load) {
+            result.cargoNote = pallet ? `${pallet[1]}p` : (load?.note ?? null)
+            continue
+          }
+        }
+        kept.push(token)
+      }
+      line = kept.join(" ")
+      if (!line) continue
+    }
     if (result.weightTon === null) {
       const weight = parseWeightLine(line)
       if (weight !== null) {
@@ -155,6 +189,10 @@ export function parseDriverText(lines: string[], today: string): DriverText | nu
   if (result.origin === null && places.length >= 2) {
     result.origin = places.shift() ?? null
     result.destination = places.shift() ?? null
+  }
+  // 경로를 한 줄에 띄어 쓴 경우("인천   이천") — 남은 줄이 하나뿐이고 두 토막이면 상차지·하차지
+  if (result.origin === null && places.length === 1 && places[0].split(/\s+/).length === 2) {
+    ;[result.origin, result.destination] = places.shift()?.split(/\s+/) as [string, string]
   }
   result.rest = places
   return result

@@ -24,6 +24,7 @@ import {
   parseMonthsText,
   rankCards,
   rankCategories,
+  topMinors,
   recentAmounts,
   type ExpenseHistoryRow,
 } from "@/lib/telegram/expense-suggest"
@@ -36,12 +37,14 @@ import { saveExpense } from "@/lib/telegram/save-expense"
  * 고르는 중인 내용은 telegram_dispatch_drafts(kind: "expense")에 둔다. 버튼은 "e?:초안번호:번호".
  */
 
-type Step = "major" | "minor" | "amount" | "final"
+type Step = "quick" | "major" | "minor" | "amount" | "final"
 
 type ExpenseDraft = {
   kind: "expense"
   step: Step
   categories: { major: string; minors: string[] }[]
+  /** 첫 화면: 많이 쓴 세부 항목(누르면 대분류는 자동) */
+  quick?: { major: string; minor: string }[]
   major: string | null
   minor: string | null
   amounts: number[]
@@ -103,6 +106,23 @@ function render(id: number, d: ExpenseDraft): { text: string; keyboard: Button[]
   const fuel = d.major && d.minor ? isFuelCategory(d.major, d.minor) : false
 
   switch (d.step) {
+    case "quick": {
+      const quick = d.quick ?? []
+      // 같은 이름의 세부 항목이 두 대분류에 있으면 대분류를 붙여 구분
+      const label = (c: { major: string; minor: string }) =>
+        quick.filter((q) => q.minor === c.minor).length > 1 ? `${c.minor}(${c.major})` : c.minor
+      return {
+        text: [...head, "", "무엇에 썼나요?"].join("\n"),
+        keyboard: [
+          ...rows(
+            quick.map((c, i) => ({ text: label(c), callback_data: `eq:${id}:${i}` })),
+            3
+          ),
+          [{ text: "📂 다른 항목 ▸", callback_data: `eo:${id}` }],
+          [stop],
+        ],
+      }
+    }
     case "major":
       return {
         text: [...head, "", "항목을 골라 주세요."].join("\n"),
@@ -111,7 +131,7 @@ function render(id: number, d: ExpenseDraft): { text: string; keyboard: Button[]
             d.categories.map((c, i) => ({ text: c.major, callback_data: `ej:${id}:${i}` })),
             2
           ),
-          [stop],
+          [{ text: "◂ 자주 쓰는 항목", callback_data: `eb:${id}` }, stop],
         ],
       }
     case "minor": {
@@ -134,7 +154,7 @@ function render(id: number, d: ExpenseDraft): { text: string; keyboard: Button[]
                 ],
               ]
             : []),
-          [{ text: "◂ 항목 다시", callback_data: `eb:${id}` }, stop],
+          [{ text: "◂ 항목 다시", callback_data: `eo:${id}` }, stop],
         ],
       }
     }
@@ -304,8 +324,12 @@ export async function startExpenseDraft(chatId: number) {
   )
   const d: ExpenseDraft = {
     kind: "expense",
-    step: "major",
+    step: "quick",
     categories,
+    quick: topMinors(
+      catRes.data.map((c) => ({ major: c.major, minor: c.minor as string })),
+      history
+    ),
     major: null,
     minor: null,
     amounts: [],
@@ -334,7 +358,7 @@ export async function startExpenseDraft(chatId: number) {
 type Query = { id: string; data?: string; message?: { chat: { id: number }; message_id: number } }
 
 export async function handleExpenseCallback(chatId: number, query: Query): Promise<CallbackResult> {
-  const match = (query.data ?? "").match(/^(ej|en|eb|ea|eam|em|ec|ei|et|ed|ev|eg|ex|ez):(\d+)(?::(\d+))?$/)
+  const match = (query.data ?? "").match(/^(eq|eo|ej|en|eb|ea|eam|em|ec|ei|et|ed|ev|eg|ex|ez):(\d+)(?::(\d+))?$/)
   if (!match) return NONE
   const [, action, idText, argText] = match
   const id = Number(idText)
@@ -422,6 +446,16 @@ export async function handleExpenseCallback(chatId: number, query: Query): Promi
   }
 
   switch (action) {
+    case "eq": {
+      const picked = (d.quick ?? [])[arg]
+      if (!picked) return NONE
+      d.major = picked.major
+      pickMinor(d, await loadExpenses(supabase), picked.minor)
+      break
+    }
+    case "eo":
+      d.step = "major"
+      break
     case "ej": {
       const category = d.categories[arg]
       if (!category) return NONE
@@ -444,7 +478,7 @@ export async function handleExpenseCallback(chatId: number, query: Query): Promi
       d.minor = null
       d.amount = null
       d.liters = null
-      d.step = "major"
+      d.step = d.quick && d.quick.length > 0 ? "quick" : "major"
       break
     case "ea": {
       const amount = d.amounts[arg]
