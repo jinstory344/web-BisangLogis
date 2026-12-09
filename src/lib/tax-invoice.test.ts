@@ -78,9 +78,10 @@ describe("상태 계산", () => {
     expect(perSaleStatus({ sale_date: "2026-12-08", tax_invoice_issued_at: null }, "2026-12-08")).toBe("PENDING")
   })
 
-  it("월 합산: 그달이 안 끝났으면 예정, 끝났으면 대기, 모두 발행이면 발행함", () => {
+  it("월 합산: 말일 전이면 예정, 말일부터 대기, 모두 발행이면 발행함", () => {
     const open = [{ tax_invoice_issued_at: null }]
-    expect(monthlyStatus(open, "2026-12", "2026-12-31")).toBe("SCHEDULED")
+    expect(monthlyStatus(open, "2026-12", "2026-12-30")).toBe("SCHEDULED")
+    expect(monthlyStatus(open, "2026-12", "2026-12-31")).toBe("PENDING")
     expect(monthlyStatus(open, "2026-12", "2027-01-01")).toBe("PENDING")
     expect(monthlyStatus([{ tax_invoice_issued_at: "x" }, { tax_invoice_issued_at: null }], "2026-11", "2026-12-08")).toBe("PENDING")
     expect(monthlyStatus([{ tax_invoice_issued_at: "x" }, { tax_invoice_issued_at: "y" }], "2026-12", "2026-12-08")).toBe("ISSUED")
@@ -252,17 +253,20 @@ describe("텔레그램 메시지·알림 고르기", () => {
     expect(taxAlertHtml(item, "new", true).startsWith("✅ 발행함")).toBe(true)
   })
 
-  it("저장 즉시 알림은 건별·대기·첫 알림 전만", () => {
-    const [pending] = buildTaxInvoiceItems([sale()], [client()], OPTS)
-    expect(shouldNotifyOnSave(pending)).toBe(true)
+  it("저장 즉시 알림은 건별·대기·첫 알림 전, 오늘 매출은 저녁 6시 지나서만", () => {
+    const [today] = buildTaxInvoiceItems([sale({ sale_date: "2026-12-08" })], [client()], OPTS) // 매출일 = 오늘
+    expect(shouldNotifyOnSave(today, "2026-12-08", 17)).toBe(false) // 저녁 알림에서
+    expect(shouldNotifyOnSave(today, "2026-12-08", 18)).toBe(true)
+    const [past] = buildTaxInvoiceItems([sale({ sale_date: "2026-12-05" })], [client()], OPTS)
+    expect(shouldNotifyOnSave(past, "2026-12-08", 9)).toBe(true)
     const [future] = buildTaxInvoiceItems([sale({ sale_date: "2026-12-09" })], [client()], OPTS)
-    expect(shouldNotifyOnSave(future)).toBe(false)
-    const [sent] = buildTaxInvoiceItems([sale({ tax_invoice_notified_at: "x" })], [client()], OPTS)
-    expect(shouldNotifyOnSave(sent)).toBe(false)
-    expect(shouldNotifyOnSave(undefined)).toBe(false)
+    expect(shouldNotifyOnSave(future, "2026-12-08", 20)).toBe(false)
+    const [sent] = buildTaxInvoiceItems([sale({ sale_date: "2026-12-05", tax_invoice_notified_at: "x" })], [client()], OPTS)
+    expect(shouldNotifyOnSave(sent, "2026-12-08", 20)).toBe(false)
+    expect(shouldNotifyOnSave(undefined, "2026-12-08", 20)).toBe(false)
   })
 
-  it("아침 알림: 첫 알림, 3일 지난 재알림(한 번), 예정·발행함은 빼기", () => {
+  it("저녁 알림: 첫 알림, 3일 지난 재알림(한 번), 예정·발행함은 빼기", () => {
     const items = buildTaxInvoiceItems(
       [
         sale({ sale_date: "2026-12-08" }), // new
@@ -282,16 +286,19 @@ describe("텔레그램 메시지·알림 고르기", () => {
     ])
   })
 
-  it("1일: 지난달 월 합산 묶음, 8일: 지난달 미발행 전부 10일 기한", () => {
+  it("말일: 이번 달 월 합산 묶음, 8일: 지난달 미발행 전부 10일 기한", () => {
     const clients = [client(), client({ id: C2, name: "조은푸드 육대장", invoice_mode: "MONTHLY" })]
     const sales = [
       sale({ client_id: C2, sale_date: "2026-12-10" }),
       sale({ client_id: C2, sale_date: "2026-12-20" }),
       sale({ sale_date: "2026-12-15", tax_invoice_notified_at: "x", tax_invoice_reminded_at: "y" }),
     ]
+    const dec30 = planDailyAlerts(buildTaxInvoiceItems(sales, clients, { startDate: "2026-12-01", today: "2026-12-30" }), "2026-12-30")
+    expect(dec30.filter((p) => p.kind === "monthly")).toEqual([])
+    const dec31 = planDailyAlerts(buildTaxInvoiceItems(sales, clients, { startDate: "2026-12-01", today: "2026-12-31" }), "2026-12-31")
+    expect(dec31.filter((p) => p.kind === "monthly").map((p) => p.item.saleIds.length)).toEqual([2])
     const jan1 = planDailyAlerts(buildTaxInvoiceItems(sales, clients, { startDate: "2026-12-01", today: "2027-01-01" }), "2027-01-01")
-    expect(jan1.map((p) => p.kind)).toEqual(["monthly"])
-    expect(jan1[0].item.saleIds).toHaveLength(2)
+    expect(jan1.filter((p) => p.kind === "monthly")).toEqual([])
 
     const jan8 = planDailyAlerts(buildTaxInvoiceItems(sales, clients, { startDate: "2026-12-01", today: "2027-01-08" }), "2027-01-08")
     expect(jan8.map((p) => [p.item.kind, p.kind])).toEqual([

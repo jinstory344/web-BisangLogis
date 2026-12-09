@@ -244,7 +244,7 @@ export function perSaleStatus(
   return sale.sale_date > today ? "SCHEDULED" : "PENDING"
 }
 
-/** 월 합산 상태: 모두 발행됨이면 발행함, 그달이 안 끝났으면 예정, 끝났으면 대기 */
+/** 월 합산 상태: 모두 발행됨이면 발행함, 말일 전이면 예정, 말일부터 대기(말일 저녁 알림 → 작성일자 말일로 발행) */
 export function monthlyStatus(
   sales: Pick<TaxSale, "tax_invoice_issued_at">[],
   month: string,
@@ -252,7 +252,7 @@ export function monthlyStatus(
 ): TaxInvoiceStatus {
   if (sales.length > 0 && sales.every((s) => s.tax_invoice_issued_at)) return "ISSUED"
   const { to } = getMonthRange(`${month}-01`)
-  return today > to ? "PENDING" : "SCHEDULED"
+  return today >= to ? "PENDING" : "SCHEDULED"
 }
 
 /** 품목: 운송료(출발→도착), 출발·도착이 없으면 운송료 */
@@ -544,10 +544,10 @@ export const MAX_ALERTS_PER_RUN = 20
 export type PlannedAlert = { item: TaxInvoiceItem; kind: TaxAlertKind }
 
 /**
- * 아침 알림 고르기 (매일 8시 서울):
+ * 저녁 알림 고르기 (매일 18시 서울 — 그날 일이 마무리되는 시간):
  * 1) 건별 대기 중 첫 알림을 안 보낸 것 → new
  * 2) 건별 대기 중 매출일이 3일 이상 지났고 재알림을 안 보낸 것 → late (첫 알림을 이미 보낸 것만)
- * 3) 매달 1일: 지난달 월 합산 대기 묶음 → monthly
+ * 3) 매달 말일: 이번 달 월 합산 대기 묶음(조은푸드 육대장·이화수) → monthly
  * 4) 매달 8일: 지난달 미발행 남은 것 전부(위에서 이미 고른 것 빼고) → deadline
  */
 export function planDailyAlerts(items: TaxInvoiceItem[], today: string): PlannedAlert[] {
@@ -569,10 +569,11 @@ export function planDailyAlerts(items: TaxInvoiceItem[], today: string): Planned
   }
 
   const day = Number(today.slice(8, 10))
-  const lastMonth = addDaysToDate(`${today.slice(0, 7)}-01`, -1).slice(0, 7)
-  if (day === 1) {
+  const thisMonth = today.slice(0, 7)
+  const lastMonth = addDaysToDate(`${thisMonth}-01`, -1).slice(0, 7)
+  if (today === getMonthRange(`${thisMonth}-01`).to) {
     for (const item of byDate) {
-      if (item.kind === "MONTHLY" && item.month === lastMonth && item.status === "PENDING") add(item, "monthly")
+      if (item.kind === "MONTHLY" && item.month === thisMonth && item.status === "PENDING") add(item, "monthly")
     }
   }
   if (day === 8) {
@@ -583,7 +584,16 @@ export function planDailyAlerts(items: TaxInvoiceItem[], today: string): Planned
   return plan
 }
 
-/** 저장 즉시 알림을 보낼지: 건별·대기(매출일 ≤ 오늘)·첫 알림 안 보냄 */
-export function shouldNotifyOnSave(item: TaxInvoiceItem | undefined): boolean {
-  return !!item && item.kind === "SALE" && item.status === "PENDING" && !item.sales[0].tax_invoice_notified_at
+/** 매출일 알림 시각(서울, 시). 그날 일이 마무리되는 저녁 6시 — pg_cron bisang-tax-reminder도 이 시각 */
+export const TAX_ALERT_HOUR = 18
+
+/**
+ * 저장 즉시 알림을 보낼지: 건별·대기·첫 알림 안 보냄, 그리고
+ * 지난 날짜 매출이거나 오늘 매출인데 이미 저녁 6시가 지났을 때(6시 전 오늘 매출은 저녁 알림에서)
+ */
+export function shouldNotifyOnSave(item: TaxInvoiceItem | undefined, today: string, seoulHour: number): boolean {
+  if (!item || item.kind !== "SALE" || item.status !== "PENDING") return false
+  const sale = item.sales[0]
+  if (sale.tax_invoice_notified_at) return false
+  return sale.sale_date < today || seoulHour >= TAX_ALERT_HOUR
 }

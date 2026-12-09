@@ -85,7 +85,7 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
                 {item.issuedAt ? ` · ${formatMonthDay(toSeoulDate(item.issuedAt))} 표시` : ""}
                 {item.status === "SCHEDULED"
                   ? item.kind === "MONTHLY"
-                    ? " · 그달이 끝나면 발행"
+                    ? " · 말일에 발행"
                     : " · 매출일이 되면 발행"
                   : ""}
               </p>

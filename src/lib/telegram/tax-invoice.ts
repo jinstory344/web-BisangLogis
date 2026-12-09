@@ -22,7 +22,7 @@ import { loadTaxInvoiceData, taxItemsFromData } from "@/lib/tax-invoice-data"
 /**
  * 세금계산서 반자동 발행 도우미의 텔레그램 쪽.
  * - 매출 저장 직후 알림(notifyTaxInvoiceForSale) — 실패해도 매출 저장에는 영향 없음(예외를 던지지 않는다)
- * - 아침 알림(runDailyTaxReminders) — /api/tax-invoice-reminder가 부른다
+ * - 저녁 6시 알림(runDailyTaxReminders) — /api/tax-invoice-reminder가 부른다
  * - [발행함]/[되돌리기] 버튼(handleTaxCallback) — /api/telegram 콜백에서 부른다
  */
 
@@ -69,9 +69,13 @@ export async function notifyTaxInvoiceForSale(saleId: string): Promise<void> {
     if (!process.env.TELEGRAM_BOT_TOKEN) return
     const supabase = createAdminClient()
     const data = await loadTaxInvoiceData(supabase, { saleIds: [saleId] })
-    const items = taxItemsFromData(data, getTodayInSeoul())
+    const today = getTodayInSeoul()
+    const items = taxItemsFromData(data, today)
     const item = items.find((i) => i.key === saleTaxKey(saleId))
-    if (!shouldNotifyOnSave(item)) return
+    const seoulHour = Number(
+      new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Seoul", hour: "numeric", hourCycle: "h23" }).format(new Date())
+    )
+    if (!shouldNotifyOnSave(item, today, seoulHour)) return
     if (await sendAlert(item!, "new")) {
       await supabase
         .from("sales")
@@ -83,7 +87,7 @@ export async function notifyTaxInvoiceForSale(saleId: string): Promise<void> {
   }
 }
 
-/** 아침 알림. 보낸 건수를 돌려준다. */
+/** 저녁 6시 알림. 보낸 건수를 돌려준다. */
 export async function runDailyTaxReminders(): Promise<{ sent: number; planned: number }> {
   const supabase = createAdminClient()
   const today = getTodayInSeoul()
