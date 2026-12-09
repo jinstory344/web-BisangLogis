@@ -19,6 +19,8 @@ import {
 import {
   clientOrigins,
   contactPlan,
+  hospitalMode,
+  joinHospitals,
   originDestinations,
   parseContactText,
   parseTypedAmount,
@@ -62,6 +64,7 @@ type Step =
   | "orderer"
   | "origin"
   | "dest"
+  | "hospital"
   | "await_route"
   | "await_dest"
   | "amount"
@@ -86,6 +89,9 @@ type SaleDraft = {
   ordererPhone: string | null
   origins: string[]
   routes: RouteOption[]
+  /** 우영로지스처럼 하차지가 병원이면: 병원 이름(많이 간 순)과 고른 순서 */
+  hospitals: string[]
+  picked: number[]
   origin: string | null
   destination: string | null
   pasteOrigin: string | null
@@ -228,6 +234,33 @@ function render(id: number, d: SaleDraft): { text: string; keyboard: Button[][] 
           [stop],
         ],
       }
+    case "hospital": {
+      const picked = d.picked.map((i) => d.hospitals[i])
+      return {
+        text: [
+          ...head,
+          "",
+          picked.length > 0
+            ? `하차지: ${joinHospitals(picked)}`
+            : "병원을 가는 순서대로 눌러 주세요. (다시 누르면 빠져요)",
+        ].join("\n"),
+        keyboard: [
+          ...rows(
+            d.hospitals.map((name, i) => {
+              const order = d.picked.indexOf(i)
+              return { text: order >= 0 ? `${order + 1}. ${name}` : name, callback_data: `sh:${id}:${i}` }
+            }),
+            3
+          ),
+          ...(picked.length > 0 ? [[{ text: `✅ 완료 (${picked.length}곳)`, callback_data: `shd:${id}` }]] : []),
+          [
+            { text: "✏️ 하차지 직접 입력", callback_data: `sdi:${id}` },
+            { text: "◂ 상차지 다시", callback_data: `sbo:${id}` },
+          ],
+          [restart, stop],
+        ],
+      }
+    }
     case "await_route":
       return {
         text: [...head, "", "✏️ 경로를 보내 주세요. 예: 평택-이천 (또는 두 줄로 상차지/하차지)"].join("\n"),
@@ -362,19 +395,27 @@ function toRoute(d: SaleDraft, history: SaleHistoryRow[]) {
   resetRoute(d)
   d.supply = keepSupply
   d.origins = clientOrigins(asHistory(history), groupKey(d))
+  d.hospitals = hospitalMode(asHistory(history), groupKey(d))?.hospitals ?? []
+  d.picked = []
   // 지난 상차지가 없으면 붙여넣은 경로를 그대로, 있으면 고르기(붙여넣은 경로는 [붙여넣은 경로대로] 버튼)
   if (d.origins.length === 0 && d.pasteOrigin && d.pasteDestination) {
     d.origin = d.pasteOrigin
     d.destination = d.pasteDestination
     afterRoute(d, history)
   } else if (d.origins.length === 0) d.step = "await_route"
-  else if (d.origins.length === 1) pickOrigin(d, history, d.origins[0])
+  // 병원 거래처(우영)는 상차지가 하나여도 고르게
+  else if (d.origins.length === 1 && d.hospitals.length === 0) pickOrigin(d, history, d.origins[0])
   else d.step = "origin"
 }
 
 function pickOrigin(d: SaleDraft, history: SaleHistoryRow[], origin: string) {
   d.origin = origin
   d.destination = null
+  if (d.hospitals.length > 0) {
+    d.picked = []
+    d.step = "hospital"
+    return
+  }
   d.routes = originDestinations(asHistory(history), groupKey(d), origin)
   d.step = d.routes.length > 0 ? "dest" : "await_dest"
 }
@@ -445,6 +486,8 @@ export async function startSaleDraft(chatId: number, pasted: DriverText | null) 
     ordererPhone: null,
     origins: [],
     routes: [],
+    hospitals: [],
+    picked: [],
     origin: null,
     destination: null,
     pasteOrigin: pasted?.origin ?? null,
@@ -481,7 +524,7 @@ type Query = { id: string; data?: string; message?: { chat: { id: number }; mess
 /** 매출 버튼 처리. 버튼 응답은 route.ts가 보낸다. 화면 고치기는 웹훅 응답으로 돌려준다 */
 export async function handleSaleCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(sc|sca|ss|sb|so|sp|sri|sdi|sbo|sr|sk|sa|sn|sm|st|sd|sbl|sbn|sch|sam|sg|sx|sz):(\d+)(?::(\d+))?$/
+    /^(sc|sca|ss|sb|so|sp|sri|sdi|sbo|sr|sh|shd|sk|sa|sn|sm|st|sd|sbl|sbn|sch|sam|sg|sx|sz):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -510,6 +553,8 @@ export async function handleSaleCallback(chatId: number, query: Query): Promise<
   }
   const d = row.data as unknown as SaleDraft
   if (query.message) d.messageId = query.message.message_id
+  d.hospitals ??= []
+  d.picked ??= []
 
   if (action === "sx") {
     await supabase.from("telegram_dispatch_drafts").delete().eq("id", id)
@@ -653,6 +698,15 @@ export async function handleSaleCallback(chatId: number, query: Query): Promise<
       afterRoute(d, await history())
       break
     }
+    case "sh":
+      if (d.step !== "hospital" || arg < 0 || arg >= d.hospitals.length) return NONE
+      d.picked = d.picked.includes(arg) ? d.picked.filter((i) => i !== arg) : [...d.picked, arg]
+      break
+    case "shd":
+      if (d.step !== "hospital" || d.picked.length === 0 || !d.origin) return NONE
+      d.destination = joinHospitals(d.picked.map((i) => d.hospitals[i]))
+      afterRoute(d, await history())
+      break
     case "sk":
       if (!d.pasteOrigin || !d.pasteDestination) return NONE
       d.origin = d.pasteOrigin
