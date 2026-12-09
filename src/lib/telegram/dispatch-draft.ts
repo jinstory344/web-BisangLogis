@@ -897,8 +897,8 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
     .limit(1)
   // 가장 최근 초안이 글을 기다리는 중일 때만 (예전 초안이 가져가지 않게)
   const row = rowsFound?.[0]
-  // 매출 버튼 초안은 sale-draft가 처리한다
-  if ((row?.data as { kind?: string } | undefined)?.kind === "sale") return false
+  // 매출·지출 버튼 초안은 sale-draft·expense-draft가 처리한다
+  if ((row?.data as { kind?: string } | undefined)?.kind) return false
   const waiting = row ? (row.data as unknown as DraftData).step : null
   if (
     !row ||

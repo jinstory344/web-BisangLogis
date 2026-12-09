@@ -77,6 +77,8 @@ type SaleDraft = {
   step: Step
   /** 사장님 정보를 붙여넣어 시작함(외부 오더 먼저) */
   fromPaste: boolean
+  /** 첫 화면에서 외부 오더 출처 목록을 보이는 중 */
+  showSources?: boolean
   me: MyVehicle | null
   clientIds: string[]
   clientNames: string[]
@@ -170,28 +172,30 @@ function render(id: number, d: SaleDraft): { text: string; keyboard: Button[][] 
 
   switch (d.step) {
     case "start": {
-      const clientRows = [
-        title("🏢 거래처"),
-        ...rows(
-          d.clientIds.map((_, i) => ({ text: d.clientNames[i] ?? "?", callback_data: `sc:${id}:${i}` })),
-          2
-        ),
-        [{ text: "다른 거래처 ▸", callback_data: `sca:${id}` }],
-      ]
-      const sourceRows = [
-        title("📱 외부 오더 (출처)"),
-        ...rows(
-          d.sources.map((s, i) => ({ text: sourceLabel(s), callback_data: `ss:${id}:${i}` })),
-          2
-        ),
-      ]
+      // 첫 화면은 거래처만(좁게), 맨 밑 [외부 오더]를 누르면 출처 목록. 내 정보를 붙여넣었으면 출처부터.
+      if (d.showSources) {
+        return {
+          text: [...head, "", "📱 외부 오더 — 출처를 골라 주세요."].join("\n"),
+          keyboard: [
+            ...rows(
+              d.sources.map((s, i) => ({ text: sourceLabel(s), callback_data: `ss:${id}:${i}` })),
+              2
+            ),
+            [{ text: "◂ 거래처", callback_data: `ssc:${id}` }, stop],
+          ],
+        }
+      }
       return {
-        text: [
-          ...head,
-          "",
-          d.fromPaste ? "출처를 골라 주세요. (거래처 일이면 거래처)" : "거래처나 출처를 골라 주세요.",
-        ].join("\n"),
-        keyboard: [...(d.fromPaste ? [...sourceRows, ...clientRows] : [...clientRows, ...sourceRows]), [stop]],
+        text: [...head, "", "거래처를 골라 주세요. (외부 오더는 맨 밑)"].join("\n"),
+        keyboard: [
+          ...rows(
+            d.clientIds.map((_, i) => ({ text: d.clientNames[i] ?? "?", callback_data: `sc:${id}:${i}` })),
+            2
+          ),
+          [{ text: "다른 거래처 ▸", callback_data: `sca:${id}` }],
+          [{ text: "📱 외부 오더 ▸", callback_data: `sso:${id}` }],
+          [stop],
+        ],
       }
     }
     case "orderer":
@@ -474,6 +478,7 @@ export async function startSaleDraft(chatId: number, pasted: DriverText | null) 
     kind: "sale",
     step: "start",
     fromPaste: pasted !== null,
+    showSources: pasted !== null,
     me: pasted ? { plateNo: pasted.plateNo, driverName: pasted.driverName, phone: pasted.phone } : me,
     clientIds,
     clientNames: clientIds.map((id) => clients.find((c) => c.id === id)?.name ?? "?"),
@@ -524,7 +529,7 @@ type Query = { id: string; data?: string; message?: { chat: { id: number }; mess
 /** 매출 버튼 처리. 버튼 응답은 route.ts가 보낸다. 화면 고치기는 웹훅 응답으로 돌려준다 */
 export async function handleSaleCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(sc|sca|ss|sb|so|sp|sri|sdi|sbo|sr|sh|shd|sk|sa|sn|sm|st|sd|sbl|sbn|sch|sam|sg|sx|sz):(\d+)(?::(\d+))?$/
+    /^(sc|sca|sso|ssc|ss|sb|so|sp|sri|sdi|sbo|sr|sh|shd|sk|sa|sn|sm|st|sd|sbl|sbn|sch|sam|sg|sx|sz):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -644,6 +649,14 @@ export async function handleSaleCallback(chatId: number, query: Query): Promise<
       d.step = "start"
       break
     }
+    case "sso":
+      d.showSources = true
+      d.step = "start"
+      break
+    case "ssc":
+      d.showSources = false
+      d.step = "start"
+      break
     case "ss": {
       const source = d.sources[arg]
       if (!source) return NONE
@@ -666,6 +679,7 @@ export async function handleSaleCallback(chatId: number, query: Query): Promise<
       d.ordererPhone = null
       d.contactMode = null
       d.contactName = null
+      d.showSources = false
       resetRoute(d)
       d.step = "start"
       break

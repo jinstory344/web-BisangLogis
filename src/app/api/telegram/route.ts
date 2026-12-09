@@ -1,25 +1,19 @@
-import { insertExpenseWithInstallments, softDeleteExpense } from "@/lib/expense-installment-db"
+import { softDeleteExpense } from "@/lib/expense-installment-db"
 import { revalidatePath } from "next/cache"
 import { after, NextResponse } from "next/server"
 
 import { getTodayInSeoul } from "@/lib/date"
-import { formatKRW } from "@/lib/money"
 import { sortCardNames } from "@/lib/constants/expense-cards"
-import { formatLiters } from "@/lib/fuel"
-import { EXPENSE_PAYMENT_METHOD_LABELS } from "@/lib/constants/payment-method"
 import { softDelete } from "@/lib/soft-delete/soft-delete"
 import { createAdminClient } from "@/lib/supabase/admin"
-import {
-  allowedChatIds,
-  callTelegram,
-  safeEqual,
-  webhookSecret,
-} from "@/lib/telegram/bot"
+import { allowedChatIds, callTelegram, safeEqual, webhookSecret } from "@/lib/telegram/bot"
 import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/telegram/dispatch-draft"
+import { handleExpenseCallback, handleExpenseText, startExpenseDraft } from "@/lib/telegram/expense-draft"
 import { handleSaleCallback, handleSaleText, isMyPlate, startSaleDraft } from "@/lib/telegram/sale-draft"
 import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
 import { parseDispatchLines } from "@/lib/telegram/parse-dispatch"
 import { saveDispatch, sendMemoBody } from "@/lib/telegram/save-dispatch"
+import { saveExpense } from "@/lib/telegram/save-expense"
 import { loadMyVehicle, saveSale } from "@/lib/telegram/save-sale"
 import { shortcutGuide, smsForwardToken } from "@/lib/telegram/sms-forward"
 import { handleTaxCallback } from "@/lib/telegram/tax-invoice"
@@ -41,6 +35,8 @@ const HELP = [
   "💰 버튼 매출: 'ㅁ' 한 글자 → 거래처나 출처(지인·카톡·24시) → 상차지 → 하차지 → 금액(공급가, 숫자만) → 지불·날짜 → [등록]",
   "· 내 정보(이름·차량번호·연락처)를 붙여넣으면 외부 오더 매출로 시작해요",
   "· 등록되면 거래처·오더자에게 보낼 글(내 차량 정보)이 바로 와요",
+  "",
+  "💸 버튼 지출: 'ㅈ' 한 글자 → 항목 → 세부 항목 → 금액(숫자만, 주유는 8,50 = 8만·50리터) → 결제(카드·일시불/할부)·날짜 → [등록]",
   "",
   "🎤 말로 한 줄에 넣어도 돼요 (키보드 마이크):",
   "매출 평택에서 이천까지 15만 원 현금",
@@ -103,15 +99,6 @@ function refreshApp(table: CancelTable) {
   revalidatePath(`/${table}`)
 }
 
-function shortDate(date: string): string {
-  return `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`
-}
-
-
-function cancelButton(table: CancelTable, id: string) {
-  return { reply_markup: { inline_keyboard: [[{ text: "취소", callback_data: `cancel:${table}:${id}` }]] } }
-}
-
 async function askAgain(chatId: number, error: string) {
   await sendText(chatId, `❓ ${error}\n\n등록하지 않았어요. 고쳐서 다시 보내 주세요.`)
 }
@@ -153,46 +140,7 @@ async function handleExpense(chatId: number, lines: string[]) {
     cards: sortCardNames(cards ?? []),
   })
   if (!parsed.ok) return askAgain(chatId, parsed.error)
-  const expense = parsed.value
-
-  // 할부면 달마다 한 줄씩 나눠 저장한다(앱과 같은 함수). [취소]는 1회차 id로 — 할부 전체가 함께 취소된다.
-  const result = await insertExpenseWithInstallments(supabase, {
-    expense_date: expense.expense_date,
-    category_major: expense.category_major,
-    category_minor: expense.category_minor,
-    amount: expense.amount,
-    payment_method: expense.payment_method,
-    installment_months: expense.installment_months,
-    card_name: expense.card_name,
-    liters: expense.liters,
-    // km는 봇 입력 2단계에서
-    odometer_km: null,
-    vendor: null,
-    has_tax_invoice: false,
-    memo: expense.memo,
-  })
-  if ("error" in result) {
-    await sendText(chatId, `⚠️ 저장하지 못했어요: ${result.error}`)
-    return
-  }
-  refreshApp("expenses")
-
-  const parts = result.rows
-  const last = parts[parts.length - 1]
-  const text = [
-    `✅ 지출 등록 (${shortDate(expense.expense_date)})`,
-    `${expense.category_major} › ${expense.category_minor}`,
-    `${formatKRW(expense.amount)} · ${EXPENSE_PAYMENT_METHOD_LABELS[expense.payment_method]}${
-      expense.card_name ? ` · ${expense.card_name}` : ""
-    }${expense.liters !== null ? ` · ${formatLiters(expense.liters)}` : ""}`,
-    parts.length > 1
-      ? `할부 ${parts.length}개월: 매달 ${formatKRW(last.amount)} (${shortDate(parts[0].expense_date)}~${shortDate(last.expense_date)})`
-      : null,
-    expense.memo ? `비고: ${expense.memo}` : null,
-  ]
-    .filter((line) => line !== null)
-    .join("\n")
-  await sendText(chatId, text, cancelButton("expenses", result.ids[0]))
+  await saveExpense(chatId, parsed.value)
 }
 
 async function handleDispatch(chatId: number, lines: string[]) {
@@ -218,9 +166,10 @@ async function handleDispatch(chatId: number, lines: string[]) {
   })
   if (!parsed.ok) {
     // ㅂㅊ 입력은 그대로 다시 묻는다(금액 뜻이 달라서 버튼 배차로 넘기지 않음). 기사 문자만이면 안내
-    const tip = parsed.error.startsWith("거래처를 못 찾았어요") && hasPlate(lines.join("\n"))
-      ? "\n\n💡 거래처를 버튼으로 고르려면 'ㅂㅊ' 없이 기사 문자만 붙여넣어 주세요."
-      : ""
+    const tip =
+      parsed.error.startsWith("거래처를 못 찾았어요") && hasPlate(lines.join("\n"))
+        ? "\n\n💡 거래처를 버튼으로 고르려면 'ㅂㅊ' 없이 기사 문자만 붙여넣어 주세요."
+        : ""
     return askAgain(chatId, parsed.error + tip)
   }
   await saveDispatch(chatId, parsed.value)
@@ -329,14 +278,16 @@ export async function POST(request: Request) {
         await callTelegram("answerCallbackQuery", { callback_query_id: query.id })
       } else if (data.startsWith("tax:")) {
         await handleTaxCallback(query)
-      } else if (data.startsWith("d") || data.startsWith("s")) {
+      } else if (data.startsWith("d") || data.startsWith("s") || data.startsWith("e")) {
         // 버튼 배차: 버튼의 빙글빙글은 받자마자 멈추고, 화면 고치기는 웹훅 응답에 실어 보낸다(텔레그램 왕복 한 번 절약)
         // 텔레그램에 답(answerCallbackQuery)과 저장 같은 오래 걸리는 일은 응답을 보낸 뒤(after) 뒤에서 한다.
         const started = Date.now()
         const answered = callTelegram("answerCallbackQuery", { callback_query_id: query.id }).catch(() => null)
         const { reply, later } = data.startsWith("s")
           ? await handleSaleCallback(chatId, query)
-          : await handleDraftCallback(chatId, query)
+          : data.startsWith("e")
+            ? await handleExpenseCallback(chatId, query)
+            : await handleDraftCallback(chatId, query)
         const replied = Date.now() - started
         after(async () => {
           await answered
@@ -357,7 +308,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true })
     }
 
-    let lines = (update.message?.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
+    let lines = (update.message?.text ?? "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
     // "단축어" → 아이폰 단축어로 기사 문자를 자동으로 넘기는 설정 안내(주소·열쇠)
     if (lines.length === 1 && lines[0].replace(/\s/g, "") === "단축어" && token) {
       await sendText(chatId, shortcutGuide(smsForwardToken(token)))
@@ -378,6 +332,9 @@ export async function POST(request: Request) {
     if (lines.length === 1 && ["ㅁ", "매", "매출", "ㅁㅊ"].includes(lines[0].replace(/\s/g, ""))) {
       // 'ㅁ' 한 글자 → 버튼 매출(거래처·출처 고르기부터)
       await startSaleDraft(chatId, null)
+    } else if (lines.length === 1 && ["ㅈ", "지", "지출", "ㅈㅊ"].includes(lines[0].replace(/\s/g, ""))) {
+      // 'ㅈ' 한 글자 → 버튼 지출(항목 고르기부터)
+      await startExpenseDraft(chatId)
     } else if (kind === "sale") {
       await handleSale(chatId, body)
     } else if (kind === "expense") {
@@ -391,7 +348,12 @@ export async function POST(request: Request) {
       if (!driver) await sendText(chatId, HELP)
       else if (isMyPlate(driver.plateNo, (await loadMyVehicle())?.plateNo ?? null)) await startSaleDraft(chatId, driver)
       else await startDispatchDraft(chatId, driver)
-    } else if (kind === null && ((await handleSaleText(chatId, lines)) || (await handleDraftText(chatId, lines)))) {
+    } else if (
+      kind === null &&
+      ((await handleExpenseText(chatId, lines)) ||
+        (await handleSaleText(chatId, lines)) ||
+        (await handleDraftText(chatId, lines)))
+    ) {
       // 버튼 배차가 경로·운임을 기다리던 중
     } else {
       await sendText(chatId, HELP)
