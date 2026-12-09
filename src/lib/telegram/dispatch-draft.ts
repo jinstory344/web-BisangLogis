@@ -14,6 +14,7 @@ import {
   hospitalMode,
   joinHospitals,
   originDestinations,
+  parseFreightAndFee,
   parseTypedAmount,
   rankClients,
   routeDriverAmounts,
@@ -104,7 +105,6 @@ const DATE_FUTURE = 14
 /** 하차일 날짜 선택: 상차일부터 며칠 뒤까지 */
 const DROP_DAYS = 7
 const NO_CONTACT = 99
-
 
 /** 배차 기록(최근 것 먼저). 거래처를 알면 그 거래처 것만 — 버튼마다 빠르게 */
 async function loadHistory(supabase: Admin, clientId: string | null): Promise<HistoryRow[]> {
@@ -272,8 +272,11 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
       }
     case "amount": {
       const feeNote = d.fee ? ` 수수료 ${won(d.fee)}은 자동으로 더해요.` : ""
+      const pairNote = "\n운임·수수료를 같이 쓰려면 쉼표로: 30,3 → 운임 30만·수수료 3만"
       return {
-        text: [...head, "", `💰 기사 운임을 고르거나 숫자만 보내 주세요. 예: 26 → 26만.${feeNote}`].join("\n"),
+        text: [...head, "", `💰 기사 운임을 고르거나 숫자만 보내 주세요. 예: 26 → 26만.${feeNote}${pairNote}`].join(
+          "\n"
+        ),
         keyboard: [
           ...rows(
             d.amounts.map((amount, i) => ({
@@ -909,7 +912,17 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
   const d = row.data as unknown as DraftData
   d.amounts ??= []
 
-  if (d.step === "amount") {
+  if (d.step === "amount" && parseFreightAndFee(lines[0])) {
+    // "30,3" → 청구 운임 30만·수수료 3만 그대로(거래처에 보낼 운임이 30만)
+    const pair = parseFreightAndFee(lines[0]) as { freight: number; fee: number }
+    if (pair.freight > MAX_AMOUNT) {
+      await callTelegram("sendMessage", { chat_id: chatId, text: "⚠️ 금액이 너무 커요. 다시 보내 주세요." })
+      return true
+    }
+    d.fee = pair.fee
+    d.freight = pair.freight
+    afterAmount(d)
+  } else if (d.step === "amount") {
     const amount = parseTypedAmount(lines[0])
     if (amount === null) {
       await callTelegram("sendMessage", {

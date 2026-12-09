@@ -237,3 +237,16 @@ describe("ㅂㅊ 입력 보강", () => {
     expect(r.value.driver_phone_snapshot).toBe("010-9876-5432")
   })
 })
+
+describe("운임·수수료 쉼표 입력", () => {
+  it("'30,3' = 청구 운임 30만·수수료 3만", async () => {
+    const { parseFreightAndFee } = await import("@/lib/telegram/dispatch-suggest")
+    expect(parseFreightAndFee("30,3")).toEqual({ freight: 300000, fee: 30000 })
+    expect(parseFreightAndFee("30, 3")).toEqual({ freight: 300000, fee: 30000 })
+    expect(parseFreightAndFee("30만,3만")).toEqual({ freight: 300000, fee: 30000 })
+    expect(parseFreightAndFee("30,0")).toEqual({ freight: 300000, fee: 0 })
+    expect(parseFreightAndFee("260,000")).toBeNull()
+    expect(parseFreightAndFee("30")).toBeNull()
+    expect(parseFreightAndFee("3,30")).toBeNull()
+  })
+})

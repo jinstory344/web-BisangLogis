@@ -212,6 +212,21 @@ export function parseTypedAmount(text: string): number | null {
   return comma ? Number(t.replace(/,/g, "")) : null
 }
 
+/**
+ * 운임·수수료를 같이 적은 글: "30,3" → 청구 운임 30만·수수료 3만(기사 운임 27만). "30만,3만"·"30, 0"도 된다.
+ * "260,000"처럼 천 단위 쉼표뿐이거나 수수료가 운임보다 크면 null.
+ */
+export function parseFreightAndFee(text: string): { freight: number; fee: number } | null {
+  const t = text.replace(/\s/g, "").replace(/원/g, "")
+  if (/^\d{1,3}(?:,\d{3})+$/.test(t)) return null
+  const m = t.match(/^([^,]+),([^,]+)$/)
+  if (!m) return null
+  const freight = parseTypedAmount(m[1])
+  const fee = /^0+$/.test(m[2]) ? 0 : parseTypedAmount(m[2])
+  if (freight === null || fee === null || fee >= freight) return null
+  return { freight, fee }
+}
+
 /** 경로가 정확히 같은 지난 배차의 거래처가 한 곳뿐이면 그 거래처 */
 export function guessClientByRoute(history: HistoryRow[], origin: string, destination: string): string | null {
   const k = routeKey(origin, destination)
