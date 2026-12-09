@@ -387,7 +387,7 @@ function render(id: number, d: DraftData): { text: string; keyboard: Button[][] 
       const h = d.pickHour ?? 0
       const minuteButton = (m: number): Button => ({
         text: m ? `${hourLabel(h)} ${m}분` : `${hourLabel(h)} 정각`,
-        callback_data: `dm:${id}:${m}`,
+        callback_data: `dmi:${id}:${m}`,
       })
       return {
         text: [...head, "", `⏰ ${hourLabel(h)} — 분을 골라 주세요. (다른 분은 숫자로: 5 → ${hourLabel(h)} 05분)`].join(
@@ -831,7 +831,7 @@ export const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dm|dqa|dqe|dw|dwe|du|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dmi|dqa|dqe|dw|dwe|du|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -1020,7 +1020,7 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       d.allHours = false
       d.step = "minute"
       break
-    case "dm":
+    case "dmi":
       if (![0, 10, 20, 30, 40, 50].includes(arg) || d.pickHour === undefined || d.step !== "minute") return NONE
       setTime(d, d.pickHour * 60 + arg)
       break

@@ -398,3 +398,11 @@ describe("상차 시간·물량 단계", () => {
     expect(text.split("\n").slice(0, 4)).toEqual(["[12월 10일 목요일]", "09시", "인천 - 이천", "냉동3p"])
   })
 })
+
+describe("버튼 이름 겹침", () => {
+  it("버튼 배차 버튼은 배차메모 버튼(dm:메모id)과 겹치지 않는다", async () => {
+    const fs = await import("node:fs")
+    const src = fs.readFileSync("src/lib/telegram/dispatch-draft.ts", "utf8")
+    expect(src).not.toMatch(/callback_data: `dm:/)
+  })
+})
