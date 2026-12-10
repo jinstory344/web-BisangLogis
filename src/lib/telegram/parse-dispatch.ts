@@ -83,7 +83,7 @@ function parseFeeLine(line: string): number | null {
 }
 
 /** "서울86바7754"의 "86바7754"처럼 지역 이름을 뺀 번호 */
-function plateCore(plate: string): string {
+export function plateCore(plate: string): string {
   return squash(plate).match(/\d{2,3}[가-힣]\d{4}$/)?.[0] ?? squash(plate)
 }
 
@@ -146,10 +146,16 @@ export function pickClient(
  */
 export function parseVehicleLine(line: string): { plateNo: string; name: string | null; phone: string | null } | null {
   const phone: string | null = line.match(PHONE)?.[1] ?? null
-  const tokens = line.replace(PHONE, " ").split(/[\s,，]+/).filter(Boolean)
+  const tokens = line
+    .replace(PHONE, " ")
+    .split(/[\s,，]+/)
+    .filter(Boolean)
   const index = tokens.findIndex((token) => PLATE_TOKEN.test(token))
   if (index < 0) return null
-  const name = tokens.filter((_, i) => i !== index).join(" ").trim()
+  const name = tokens
+    .filter((_, i) => i !== index)
+    .join(" ")
+    .trim()
   return { plateNo: tokens[index], name: name || null, phone }
 }
 
@@ -208,7 +214,8 @@ export function parseDispatchLines(
 
     const amount = parseAmountToken(line.replace(/\s/g, ""))
     if (amount !== null) {
-      if (freight !== null) return { ok: false, error: "운임이 두 줄에 있어요. 수수료면 앞에 '수'를 붙여 주세요. 예: 수2만" }
+      if (freight !== null)
+        return { ok: false, error: "운임이 두 줄에 있어요. 수수료면 앞에 '수'를 붙여 주세요. 예: 수2만" }
       freight = amount
       continue
     }
@@ -260,7 +267,10 @@ export function parseDispatchLines(
       if (/^[가-힣]{2,5}$/.test(nameOnly)) {
         const same = ctx.vehicles.filter((v) => squash(v.driver_name) === squash(nameOnly))
         if (same.length > 1) {
-          return { ok: false, error: `"${nameOnly}" 차주 차량이 ${same.length}대예요. 차량번호도 같이 써 주세요. 예: 서울86바7754 ${nameOnly}` }
+          return {
+            ok: false,
+            error: `"${nameOnly}" 차주 차량이 ${same.length}대예요. 차량번호도 같이 써 주세요. 예: 서울86바7754 ${nameOnly}`,
+          }
         }
         if (same.length === 1) {
           const known = same[0]
@@ -282,7 +292,10 @@ export function parseDispatchLines(
   // 거래처 줄: 맨 뒤에서부터 거래처로 읽히는 첫 줄 (상차지에 "조은푸드"처럼 거래처 이름이 들어가도 끝 줄이 거래처)
   for (let i = places.length - 1; i >= 0; i--) {
     const phone: string | null = places[i].match(PHONE)?.[1] ?? null
-    const words = places[i].replace(PHONE, " ").split(/[\s,，]+/).filter(Boolean)
+    const words = places[i]
+      .replace(PHONE, " ")
+      .split(/[\s,，]+/)
+      .filter(Boolean)
     const found = pickClient(ctx.clients, words, ctx.recentClientIds)
     if (found === null) continue
     if (found === "ambiguous") {
@@ -299,7 +312,10 @@ export function parseDispatchLines(
   }
   // "평택-이천"처럼 한 줄에 쓴 경로
   if (places.length === 1) {
-    const parts = places[0].split(ROUTE_SPLIT).map((p) => p.trim()).filter(Boolean)
+    const parts = places[0]
+      .split(ROUTE_SPLIT)
+      .map((p) => p.trim())
+      .filter(Boolean)
     if (parts.length === 2) places.splice(0, 1, parts[0], parts[1])
   }
   // 따로 쓴 번호는 차량 줄에 번호가 없을 때만 차주 연락처로 (등록된 차량 번호보다는 우선)

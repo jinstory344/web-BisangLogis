@@ -7,7 +7,7 @@ import { sortCardNames } from "@/lib/constants/expense-cards"
 import { softDelete } from "@/lib/soft-delete/soft-delete"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { allowedChatIds, callTelegram, safeEqual, webhookSecret } from "@/lib/telegram/bot"
-import { handleDraftCallback, handleDraftText, startDispatchDraft } from "@/lib/telegram/dispatch-draft"
+import { handleDraftCallback, handleDraftText, receiveDriverText } from "@/lib/telegram/dispatch-draft"
 import { looksLikeBizInfo } from "@/lib/biz-info-paste"
 import { handleBizCallback, startBizInfo } from "@/lib/telegram/biz-info"
 import { handleBizPhotoCallback, startBizPhoto } from "@/lib/telegram/biz-photo"
@@ -302,8 +302,8 @@ export async function POST(request: Request) {
             : data.startsWith("bp:")
               ? await handleBizPhotoCallback(chatId, query)
               : data.startsWith("b")
-              ? await handleBizCallback(chatId, query)
-              : await handleDraftCallback(chatId, query)
+                ? await handleBizCallback(chatId, query)
+                : await handleDraftCallback(chatId, query)
         const replied = Date.now() - started
         after(async () => {
           await answered
@@ -384,7 +384,7 @@ export async function POST(request: Request) {
       const driver = parseDriverText(lines, getTodayInSeoul())
       if (!driver) await sendText(chatId, HELP)
       else if (isMyPlate(driver.plateNo, (await loadMyVehicle())?.plateNo ?? null)) await startSaleDraft(chatId, driver)
-      else await startDispatchDraft(chatId, driver)
+      else await receiveDriverText(chatId, driver, "paste")
     } else if (
       kind === null &&
       ((await handleExpenseText(chatId, lines)) ||

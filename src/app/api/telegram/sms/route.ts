@@ -1,16 +1,12 @@
 import { NextResponse } from "next/server"
 
 import { getTodayInSeoul } from "@/lib/date"
-import { createAdminClient } from "@/lib/supabase/admin"
 import { allowedChatIds, safeEqual } from "@/lib/telegram/bot"
-import { startDispatchDraft } from "@/lib/telegram/dispatch-draft"
+import { receiveDriverText } from "@/lib/telegram/dispatch-draft"
 import { hasPlate, parseDriverText } from "@/lib/telegram/driver-text"
 import { smsForwardToken } from "@/lib/telegram/sms-forward"
 
 export const dynamic = "force-dynamic"
-
-/** 같은 문자가 두 번 넘어와도(자동화가 겹쳐 실행) 버튼 배차는 한 번만 */
-const DUPLICATE_MINUTES = 3
 
 /**
  * 아이폰 단축어가 받은 문자를 넘겨주는 곳. 열쇠(x-bisang-token)가 맞아야 하고,
@@ -46,20 +42,10 @@ export async function POST(request: Request) {
   const driver = parseDriverText(lines, getTodayInSeoul())
   if (!driver) return NextResponse.json({ ok: true, skipped: "not driver" })
 
-  // 방금 같은 차량으로 시작한 버튼 배차가 있으면 건너뜀
-  const supabase = createAdminClient()
-  const { data: recent } = await supabase
-    .from("telegram_dispatch_drafts")
-    .select("data")
-    .eq("chat_id", chatId)
-    .gte("created_at", new Date(Date.now() - DUPLICATE_MINUTES * 60_000).toISOString())
-  const plate = driver.plateNo.replace(/\s/g, "")
-  if ((recent ?? []).some((r) => String((r.data as { plateNo?: string }).plateNo ?? "").endsWith(plate.slice(-7)))) {
-    return NextResponse.json({ ok: true, skipped: "duplicate" })
-  }
-
+  // 같은 차량의 문자가 또 오면: 똑같으면 무시, 다르면 고친 문자로(등록 중 화면에 반영 / 등록한 배차는 고칠지 묻기)
   try {
-    await startDispatchDraft(chatId, driver)
+    const result = await receiveDriverText(chatId, driver, "sms")
+    if (result === "duplicate") return NextResponse.json({ ok: true, skipped: "duplicate" })
   } catch (error) {
     console.error("sms forward failed", error)
     return NextResponse.json({ error: "failed" }, { status: 500 })

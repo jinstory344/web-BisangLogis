@@ -146,14 +146,20 @@ export function copyMessage(chatId: number, title: string, body: string): Record
   }
 }
 
-/** 거래처에 보낼 글 + 기사에게 보낼 글(경로가 맞는 배차메모, 없으면 고를 수 있게 버튼) */
-async function sendFollowUps(supabase: Admin, chatId: number, dispatchId: string) {
+/** 거래처에 보낼 글(지금 저장된 배차 그대로). 기사 정보를 고친 뒤 다시 보낼 때도 쓴다. */
+export async function sendClientText(supabase: Admin, chatId: number, dispatchId: string): Promise<DispatchRow | null> {
   const { data: row } = await supabase.from("dispatches").select("*").eq("id", dispatchId).single()
-  if (!row) return
+  if (!row) return null
   const dispatch = row as DispatchRow
-
   const clientWho = ["📤 거래처에게", dispatch.contact_name, dispatch.contact_phone].filter(Boolean).join(" · ")
   await callTelegram("sendMessage", copyMessage(chatId, clientWho, buildDispatchInfo(dispatch)))
+  return dispatch
+}
+
+/** 거래처에 보낼 글 + 기사에게 보낼 글(경로가 맞는 배차메모, 없으면 고를 수 있게 버튼) */
+async function sendFollowUps(supabase: Admin, chatId: number, dispatchId: string) {
+  const dispatch = await sendClientText(supabase, chatId, dispatchId)
+  if (!dispatch) return
 
   const { data: memos } = await supabase
     .from("memos")

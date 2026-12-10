@@ -1,5 +1,8 @@
 import "server-only"
 
+import { revalidatePath } from "next/cache"
+
+import { recordAuditLog } from "@/lib/audit/log"
 import { getTodayInSeoul } from "@/lib/date"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { DropoffType } from "@/lib/supabase/database.types"
@@ -28,10 +31,11 @@ import {
   type HistoryRow,
   type RouteOption,
 } from "@/lib/telegram/dispatch-suggest"
+import { changeLines, driverChanges, type DriverFields } from "@/lib/telegram/driver-fix"
 import { ROUTE_SPLIT, type DriverText } from "@/lib/telegram/driver-text"
-import { findVehicle, type ParsedDispatch } from "@/lib/telegram/parse-dispatch"
+import { findVehicle, plateCore, type ParsedDispatch } from "@/lib/telegram/parse-dispatch"
 import { MAX_AMOUNT } from "@/lib/telegram/parse-sale"
-import { saveDispatch } from "@/lib/telegram/save-dispatch"
+import { saveDispatch, sendClientText } from "@/lib/telegram/save-dispatch"
 
 /**
  * 버튼 배차: 기사 문자를 붙여넣으면 거래처 → 상차지 → 하차지(우영은 병원 골라 담기) → 운임 → 날짜를 버튼으로 골라 등록한다.
@@ -127,6 +131,11 @@ type DraftData = {
   allHours?: boolean
   /** 물량 고르는 중: 냉동/냉장 */
   cargoKind?: string
+  /** 같은 차량의 고친 기사 문자가 와서 바꾼 점(다음 버튼까지 화면 위에 보인다) */
+  fixNote?: string[]
+  /** [따로 새 배차]를 누르면 되돌릴 예전 값과, 새 배차로 시작할 고친 문자 */
+  fixUndo?: DriverFields & { freight: number | null; amounts: number[] }
+  fixDriver?: DriverText
   messageId: number | null
 }
 
@@ -236,6 +245,17 @@ function header(d: DraftData): string[] {
 }
 
 function render(id: number, d: DraftData): { text: string; keyboard: Button[][] } {
+  const view = renderStep(id, d)
+  if (!d.fixNote?.length) return view
+  return {
+    text: ["✏️ 고친 기사 문자로 바꿨어요", ...d.fixNote, "", view.text].join("\n"),
+    keyboard: d.fixDriver
+      ? [...view.keyboard, [{ text: "↩️ 고치지 말고 따로 새 배차로", callback_data: `dfs:${id}` }]]
+      : view.keyboard,
+  }
+}
+
+function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[][] } {
   const head = header(d)
   const stop: Button = { text: "그만두기", callback_data: `dx:${id}` }
   const changeClient: Button = { text: "거래처 바꾸기", callback_data: `dcc:${id}` }
@@ -830,6 +850,7 @@ export type CallbackResult = {
 export const NONE: CallbackResult = { reply: null }
 
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
+  if (/^df[ysn]:\d+$/.test(query.data ?? "")) return handleFixCallback(chatId, query)
   const match = (query.data ?? "").match(
     /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dmi|dqa|dqe|dw|dwe|du|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
@@ -862,6 +883,7 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
   d.origins ??= []
   d.amounts ??= []
   if (query.message) d.messageId = query.message.message_id
+  clearFix(d)
 
   if (action === "dg") {
     if (d.step !== "date") return NONE
@@ -1142,6 +1164,7 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
   }
   const d = row.data as unknown as DraftData
   d.amounts ??= []
+  clearFix(d)
 
   if (d.step === "amount" && parseFreightAndFee(lines[0])) {
     // "30,3" → 청구 운임 30만·수수료 3만 그대로(거래처에 보낼 운임이 30만)
@@ -1235,5 +1258,327 @@ export async function handleDraftText(chatId: number, lines: string[]): Promise<
   ])
   d.messageId = newMessage
   await saveDraft(supabase, row.id, d)
+  return true
+}
+
+// ───────── 고친 기사 문자 ─────────
+
+/** 다음 버튼·글에서는 고침 안내를 내린다 */
+function clearFix(d: DraftData) {
+  delete d.fixNote
+  delete d.fixUndo
+  delete d.fixDriver
+}
+
+/** 자동화가 같은 문자를 두 번 넘기는 경우: 이 시간 안의 같은 내용은 무시 */
+const SAME_TEXT_MINUTES = 3
+
+export type DriverTextResult = "started" | "updated" | "duplicate" | "asked"
+
+/**
+ * 기사 문자가 왔을 때(붙여넣기·아이폰 단축어). 오늘 같은 차량으로
+ * - 등록 중인 배차가 있으면: 내용이 다르면 고친 문자로 보고 그 화면에 반영해 아래로 다시 띄운다.
+ *   똑같으면 단축어는 무시, 붙여넣기는 그 화면을 아래로 다시 띄운다.
+ * - 오늘 등록한 배차가 있고 이름·전화가 다르면: [이걸로 고치기][따로 새 배차][무시]로 묻는다.
+ * - 그 밖에는 새 버튼 배차.
+ */
+export async function receiveDriverText(
+  chatId: number,
+  driver: DriverText,
+  source: "sms" | "paste"
+): Promise<DriverTextResult> {
+  const supabase = createAdminClient()
+  const todayStart = `${getTodayInSeoul()}T00:00:00+09:00`
+  const core = plateCore(driver.plateNo)
+
+  // 1) 등록 중인 배차
+  const { data: drafts } = await supabase
+    .from("telegram_dispatch_drafts")
+    .select("id, data")
+    .eq("chat_id", chatId)
+    .gte("created_at", todayStart)
+    .order("updated_at", { ascending: false })
+  const open = (drafts ?? []).find((r) => {
+    const data = r.data as { kind?: string; plateNo?: string }
+    return !data.kind && typeof data.plateNo === "string" && plateCore(data.plateNo) === core
+  })
+  if (open) {
+    const d = open.data as unknown as DraftData
+    d.amounts ??= []
+    const before: DriverFields = {
+      driverName: d.driverName,
+      phone: d.phone,
+      driverAmount: d.driverAmount,
+      origin: d.driverOrigin,
+      destination: d.driverDestination,
+    }
+    const changes = driverChanges(before, driver)
+    if (changes.length === 0 && source === "sms") return "duplicate"
+    clearFix(d)
+    if (changes.length > 0) {
+      d.fixUndo = { ...before, freight: d.freight, amounts: [...d.amounts] }
+      d.fixDriver = driver
+      d.fixNote = changeLines(changes)
+      applyDriver(d, driver)
+    }
+    await moveDown(
+      supabase,
+      chatId,
+      open.id,
+      d,
+      changes.length > 0 ? "✏️ 고친 기사 문자가 와서 아래 화면으로 옮겼어요." : "↓ 아래에서 이어서 해 주세요."
+    )
+    return "updated"
+  }
+
+  // 2) 오늘 등록한 배차
+  const { data: saved } = await supabase
+    .from("dispatches")
+    .select(
+      "id, plate_no_snapshot, driver_name_snapshot, driver_phone_snapshot, vehicle_id, origin, destination, created_at"
+    )
+    .is("deleted_at", null)
+    .gte("created_at", todayStart)
+    .order("created_at", { ascending: false })
+    .limit(50)
+  const done = (saved ?? []).find((r) => r.plate_no_snapshot && plateCore(r.plate_no_snapshot) === core)
+  if (done) {
+    const changes = driverChanges(
+      {
+        driverName: done.driver_name_snapshot,
+        phone: done.driver_phone_snapshot,
+        driverAmount: null,
+        origin: null,
+        destination: null,
+      },
+      { ...driver, driverAmount: null, origin: null, destination: null }
+    )
+    if (changes.length > 0) {
+      const fix: FixRequest = {
+        kind: "dfix",
+        dispatchId: done.id,
+        vehicleId: done.vehicle_id,
+        oldName: done.driver_name_snapshot,
+        oldPhone: done.driver_phone_snapshot,
+        driver,
+        lines: changeLines(changes),
+      }
+      const { data: row } = await supabase
+        .from("telegram_dispatch_drafts")
+        .insert({ chat_id: chatId, data: fix as unknown as Record<string, unknown> })
+        .select("id")
+        .single()
+      if (row) {
+        await callTelegram("sendMessage", {
+          chat_id: chatId,
+          text: [
+            "✏️ 오늘 등록한 배차와 기사 정보가 달라요",
+            `🚚 ${done.plate_no_snapshot} · ${done.origin} → ${done.destination}`,
+            ...fix.lines,
+            "",
+            "등록한 배차를 고칠까요? (다른 운행이면 [따로 새 배차])",
+          ].join("\n"),
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "✅ 이걸로 고치기", callback_data: `dfy:${row.id}` }],
+              [
+                { text: "따로 새 배차", callback_data: `dfs:${row.id}` },
+                { text: "무시", callback_data: `dfn:${row.id}` },
+              ],
+            ],
+          },
+        })
+        return "asked"
+      }
+    } else if (source === "sms" && Date.now() - new Date(done.created_at).getTime() < SAME_TEXT_MINUTES * 60_000) {
+      return "duplicate"
+    }
+  }
+
+  await startDispatchDraft(chatId, driver)
+  return "started"
+}
+
+/** 고친 문자의 값으로 바꾼다(문자에 있는 것만). 고른 거래처·경로·시간은 그대로. */
+function applyDriver(d: DraftData, driver: DriverText) {
+  if (driver.driverName) d.driverName = driver.driverName
+  if (driver.phone) d.phone = driver.phone
+  if (driver.origin && driver.destination) {
+    d.driverOrigin = driver.origin
+    d.driverDestination = driver.destination
+    // 아직 거래처를 안 골랐으면 경로도 문자대로
+    if (!d.clientId) {
+      d.origin = driver.origin
+      d.destination = driver.destination
+    }
+  }
+  if (driver.driverAmount !== null) {
+    d.driverAmount = driver.driverAmount
+    d.amounts = [driver.driverAmount, ...d.amounts.filter((a) => a !== driver.driverAmount)]
+    if (d.freight !== null) d.freight = driver.driverAmount + d.fee
+  }
+}
+
+/** 위 버튼 메시지는 안내만 남기고, 화면을 대화 맨 아래로 다시 띄운다 */
+async function moveDown(supabase: Admin, chatId: number, id: number, d: DraftData, note: string) {
+  const oldMessage = d.messageId
+  const [newMessage] = await Promise.all([
+    sendNew(chatId, id, d),
+    oldMessage !== null
+      ? callTelegram("editMessageText", { chat_id: chatId, message_id: oldMessage, text: note })
+      : null,
+  ])
+  d.messageId = newMessage
+  await saveDraft(supabase, id, d)
+}
+
+type FixRequest = {
+  kind: "dfix"
+  dispatchId: string
+  vehicleId: string | null
+  oldName: string | null
+  oldPhone: string | null
+  driver: DriverText
+  lines: string[]
+}
+
+/** dfy(고치기)·dfs(따로 새 배차)·dfn(무시) */
+async function handleFixCallback(chatId: number, query: Query): Promise<CallbackResult> {
+  const [action, idText] = (query.data ?? "").split(":")
+  const id = Number(idText)
+  const messageId = query.message?.message_id ?? null
+  const supabase = createAdminClient()
+  const { data: row } = await supabase
+    .from("telegram_dispatch_drafts")
+    .select("data")
+    .eq("id", id)
+    .eq("chat_id", chatId)
+    .maybeSingle()
+  const edit = (text: string): WebhookReply | null =>
+    messageId !== null ? { method: "editMessageText", chat_id: chatId, message_id: messageId, text } : null
+  if (!row) {
+    return {
+      reply:
+        messageId !== null
+          ? {
+              method: "editMessageReplyMarkup",
+              chat_id: chatId,
+              message_id: messageId,
+              reply_markup: { inline_keyboard: [] },
+            }
+          : null,
+    }
+  }
+
+  // 등록 중인 화면의 [따로 새 배차]: 이 화면은 예전 값으로 되돌리고, 고친 문자로 새 배차
+  const data = row.data as { kind?: string }
+  if (!data.kind) {
+    const d = row.data as unknown as DraftData
+    if (action !== "dfs" || !d.fixUndo || !d.fixDriver) return NONE
+    const undo = d.fixUndo
+    const driver = d.fixDriver
+    d.driverName = undo.driverName
+    d.phone = undo.phone
+    d.driverAmount = undo.driverAmount
+    d.driverOrigin = undo.origin
+    d.driverDestination = undo.destination
+    if (!d.clientId) {
+      d.origin = undo.origin
+      d.destination = undo.destination
+    }
+    d.freight = undo.freight
+    d.amounts = undo.amounts
+    clearFix(d)
+    if (messageId !== null) d.messageId = messageId
+    return {
+      reply: editReply(chatId, id, d),
+      later: async () => {
+        await saveDraft(supabase, id, d)
+        await startDispatchDraft(chatId, driver)
+      },
+    }
+  }
+  if (data.kind !== "dfix") return NONE
+  const fix = row.data as unknown as FixRequest
+  // 두 번 눌러도 한 번만
+  const { data: claimed } = await supabase.from("telegram_dispatch_drafts").delete().eq("id", id).select("id")
+  if (!claimed || claimed.length === 0) return NONE
+  const summary = ["✏️ 기사 정보", ...fix.lines]
+
+  if (action === "dfn") return { reply: edit([...summary, "", "그대로 뒀어요."].join("\n")) }
+  if (action === "dfs") {
+    return {
+      reply: edit([...summary, "", "따로 새 배차로 시작했어요 (아래)."].join("\n")),
+      later: () => startDispatchDraft(chatId, fix.driver),
+    }
+  }
+  return {
+    reply: edit([...summary, "", "⏳ 고치는 중…"].join("\n")),
+    later: async () => {
+      const ok = await fixSavedDispatch(supabase, fix)
+      if (messageId !== null) {
+        await callTelegram("editMessageText", {
+          chat_id: chatId,
+          message_id: messageId,
+          text: [
+            ...summary,
+            "",
+            ok
+              ? "✅ 등록한 배차를 고쳤어요. 거래처 글을 다시 보내요 (아래)."
+              : "⚠️ 고치지 못했어요. 앱에서 고쳐 주세요.",
+          ].join("\n"),
+        })
+      }
+      if (ok) await sendClientText(supabase, chatId, fix.dispatchId)
+    },
+  }
+}
+
+/** 등록한 배차의 기사 이름·전화를 고친다. 차량 정보도 예전 값 그대로였으면 같이 고친다. */
+async function fixSavedDispatch(supabase: Admin, fix: FixRequest): Promise<boolean> {
+  const patch: { driver_name_snapshot?: string; driver_phone_snapshot?: string } = {}
+  if (fix.driver.driverName) patch.driver_name_snapshot = fix.driver.driverName
+  if (fix.driver.phone) patch.driver_phone_snapshot = fix.driver.phone
+  const { error } = await supabase.from("dispatches").update(patch).eq("id", fix.dispatchId).is("deleted_at", null)
+  if (error) {
+    console.error("telegram driver fix failed", error)
+    return false
+  }
+  await recordAuditLog(supabase, {
+    tableName: "dispatches",
+    recordId: fix.dispatchId,
+    action: "UPDATE",
+    beforeData: { driver_name_snapshot: fix.oldName, driver_phone_snapshot: fix.oldPhone },
+    afterData: patch,
+  })
+
+  if (fix.vehicleId) {
+    const { data: vehicle } = await supabase
+      .from("vehicles")
+      .select("driver_name, driver_phone")
+      .eq("id", fix.vehicleId)
+      .maybeSingle()
+    const vehiclePatch: { driver_name?: string; driver_phone?: string } = {}
+    if (vehicle && patch.driver_name_snapshot && vehicle.driver_name === fix.oldName)
+      vehiclePatch.driver_name = patch.driver_name_snapshot
+    if (vehicle && patch.driver_phone_snapshot && vehicle.driver_phone === fix.oldPhone)
+      vehiclePatch.driver_phone = patch.driver_phone_snapshot
+    if (Object.keys(vehiclePatch).length > 0) {
+      const { error: vehicleError } = await supabase.from("vehicles").update(vehiclePatch).eq("id", fix.vehicleId)
+      if (vehicleError) console.error("telegram vehicle fix failed", vehicleError)
+      else {
+        await recordAuditLog(supabase, {
+          tableName: "vehicles",
+          recordId: fix.vehicleId,
+          action: "UPDATE",
+          beforeData: { driver_name: vehicle?.driver_name, driver_phone: vehicle?.driver_phone },
+          afterData: vehiclePatch,
+        })
+        revalidatePath("/vehicles")
+      }
+    }
+  }
+  revalidatePath("/")
+  revalidatePath("/dispatches")
   return true
 }
