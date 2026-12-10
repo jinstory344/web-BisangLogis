@@ -16,19 +16,26 @@ function pad(value: number): string {
 }
 
 /**
- * 한 달을 7일 단위 주차(1~7일=1주차, 8~14일=2주차 …)로 나눈다.
+ * 한 달을 일요일~토요일 주차로 나눈다. 1일이 수요일이면 1주차는 1일(수)~4일(토),
+ * 2주차는 5일(일)부터. 마지막 주차는 말일에서 끝난다 (한 달에 4~6주차).
  * 오늘 이후에 시작하는 주차는 뺀다. 최근 주차가 먼저.
  */
 export function weekRanges(monthAnchor: string, today: string): PeriodRange[] {
   const { from: monthFrom, to: monthTo } = getMonthRange(monthAnchor)
   const prefix = monthFrom.slice(0, 7)
+  const [year, month] = prefix.split("-").map(Number)
   const lastDay = Number(monthTo.slice(8, 10))
+  const firstWeekday = new Date(Date.UTC(year, month - 1, 1)).getUTCDay() // 0=일
   const ranges: PeriodRange[] = []
-  for (let week = 1; week <= Math.ceil(lastDay / 7); week += 1) {
-    const from = `${prefix}-${pad((week - 1) * 7 + 1)}`
-    const to = `${prefix}-${pad(Math.min(week * 7, lastDay))}`
-    if (from > today) continue
-    ranges.push({ key: `${prefix}-${week}`, from, to })
+  let start = 1
+  let week = 1
+  while (start <= lastDay) {
+    const end = Math.min(week === 1 ? 7 - firstWeekday : start + 6, lastDay)
+    const from = `${prefix}-${pad(start)}`
+    const to = `${prefix}-${pad(end)}`
+    if (from <= today) ranges.push({ key: `${prefix}-${week}`, from, to })
+    start = end + 1
+    week += 1
   }
   return ranges.reverse()
 }

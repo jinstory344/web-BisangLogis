@@ -125,7 +125,7 @@ function lastRecordDay(rows: readonly AmountRow[], today: string): string {
 }
 
 /**
- * 한 달을 7일 단위 주차(1~7일=1주차, 8~14일=2주차 …)로 나눠 주차별 합계를 구한다.
+ * 한 달을 일요일~토요일 주차로 나눠 주차별 합계를 구한다.
  * 목록 화면의 "M월 N주차"와 같은 구분이다. 오늘 이후에 시작하는 주차는 뺀다(앞날짜 기록이 있으면 그 주차까지). 최근 주차가 먼저.
  */
 export function buildWeekBuckets(

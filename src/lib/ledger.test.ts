@@ -102,7 +102,7 @@ describe("buildWeekBuckets (주별 장부)", () => {
     sale("2026-11-30", 7),
   ]
 
-  it("7일 단위 주차(1~7, 8~14, …, 29~말일)로 나누고 최근 주차가 먼저다", () => {
+  it("일~토 주차로 나누고 (2026-11-01은 일요일) 최근 주차가 먼저다", () => {
     const buckets = buildWeekBuckets("2026-11-15", rows, "2026-11-30")
     expect(buckets.map((b) => [b.from, b.to])).toEqual([
       ["2026-11-29", "2026-11-30"],
@@ -134,11 +134,11 @@ describe("buildWeekBuckets (주별 장부)", () => {
     expect(buckets.reduce((sum, b) => sum + b.income, 0)).toBe(17)
   })
 
-  it("2월은 4주차까지이고 윤년 29일은 5주차에 들어간다", () => {
+  it("2026년 2월(1일 일요일)은 4주차, 2028년 2월(1일 화요일)은 27~29일이 5주차", () => {
     expect(buildWeekBuckets("2026-02-10", [], "2026-12-31")).toHaveLength(4)
     const leap = buildWeekBuckets("2028-02-10", [sale("2028-02-29", 5)], "2028-12-31")
     expect(leap).toHaveLength(5)
-    expect(leap[0]).toMatchObject({ from: "2028-02-29", to: "2028-02-29", income: 5 })
+    expect(leap[0]).toMatchObject({ from: "2028-02-27", to: "2028-02-29", income: 5 })
   })
 
   it("주차 이름: '2주차 11/8~11/14'", () => {

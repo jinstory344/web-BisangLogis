@@ -77,13 +77,11 @@ export function formatDateChipLabel(dateStr: string, today: string): string {
     : `${dateStr.slice(2, 4)}/${monthDay}`
 }
 
-/**
- * 월 내 주차: 1~7일=1주차, 8~14일=2주차 … 29~31일=5주차 (달력상 요일 정렬이
- * 아닌 날짜 블록 기준이라 매달 최대 5주차로 고정된다).
- */
+/** 월 내 주차: 일요일~토요일 기준 (1일이 수요일이면 1~4일=1주차, 5일(일)부터 2주차) */
 export function getWeekOfMonth(dateStr: string): number {
-  const day = Number(dateStr.split("-")[2])
-  return Math.ceil(day / 7)
+  const [year, month, day] = dateStr.split("-").map(Number)
+  const firstWeekday = new Date(Date.UTC(year, month - 1, 1)).getUTCDay()
+  return Math.ceil((day + firstWeekday) / 7)
 }
 
 /** 7.3 기간 빠른 선택: 지난 달 (서울 기준) */
