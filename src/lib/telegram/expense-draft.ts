@@ -6,7 +6,7 @@ import { getTodayInSeoul } from "@/lib/date"
 import { formatLiters, isFuelCategory } from "@/lib/fuel"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { ExpensePaymentMethod } from "@/lib/supabase/database.types"
-import { callTelegram } from "@/lib/telegram/bot"
+import { callTelegram, SELECTED } from "@/lib/telegram/bot"
 import {
   dayLabel,
   NONE,
@@ -102,7 +102,7 @@ function render(id: number, d: ExpenseDraft): { text: string; keyboard: Button[]
   const head = header(d)
   const stop: Button = { text: "그만두기", callback_data: `ex:${id}` }
   const title = (text: string): Button[] => [{ text, callback_data: `ez:${id}` }]
-  const check = (on: boolean, text: string) => `${on ? "✅ " : ""}${text}`
+  const check = (on: boolean, text: string) => `${on ? SELECTED : ""}${text}`
   const fuel = d.major && d.minor ? isFuelCategory(d.major, d.minor) : false
 
   switch (d.step) {
@@ -242,7 +242,9 @@ function render(id: number, d: ExpenseDraft): { text: string; keyboard: Button[]
                       text: check(d.months === m, m === 1 ? "일시불" : `${m}개월`),
                       callback_data: `ei:${id}:${m}`,
                     })),
-                    ...(monthOther ? [{ text: `✅ ${d.months}개월`, callback_data: `ei:${id}:${d.months}` }] : []),
+                    ...(monthOther
+                      ? [{ text: `${SELECTED}${d.months}개월`, callback_data: `ei:${id}:${d.months}` }]
+                      : []),
                   ],
                   3
                 ),
@@ -253,9 +255,9 @@ function render(id: number, d: ExpenseDraft): { text: string; keyboard: Button[]
             { text: check(d.expenseDate === yesterday, "어제"), callback_data: `et:${id}:${DATE_BASE - 1}` },
             { text: check(d.expenseDate === today, "오늘"), callback_data: `et:${id}:${DATE_BASE}` },
             { text: check(d.expenseDate === shiftDay(today, 1), "내일"), callback_data: `et:${id}:${DATE_BASE + 1}` },
-            { text: other ? `✅ ${dayLabel(d.expenseDate)}` : "📅 선택", callback_data: `ed:${id}` },
+            { text: other ? `${SELECTED}${dayLabel(d.expenseDate)}` : "📅 선택", callback_data: `ed:${id}` },
           ],
-          [{ text: "✅ 등록", callback_data: `eg:${id}` }],
+          [{ text: "✅ 등록하기 ✅", callback_data: `eg:${id}` }],
           [
             { text: "금액 바꾸기", callback_data: `eam:${id}` },
             { text: "항목 바꾸기", callback_data: `eb:${id}` },

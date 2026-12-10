@@ -381,3 +381,57 @@ export function hospitalMode(history: HistoryRow[], clientId: string, limit = 24
 export function joinHospitals(names: string[]): string {
   return names.length === 0 ? "" : `${names.join(",")}병원`
 }
+
+/** 경로 맞추기에서 빼는 흔한 낱말(어디에나 있어서 맞춰 봐야 소용없음) */
+const ROUTE_STOP_WORDS = new Set([
+  "물류",
+  "센터",
+  "물류센터",
+  "냉동",
+  "냉장",
+  "상차",
+  "하차",
+  "운임",
+  "기사",
+  "차량",
+  "오늘",
+  "내일",
+  "당착",
+  "익착",
+  "부탁",
+  "드립니다",
+  "입니다",
+])
+
+/** 기사 문자 조각들에서 경로를 맞춰 볼 낱말(두 글자 이상, 숫자·번호 빼고) */
+export function routeWords(pieces: (string | null | undefined)[]): string[] {
+  const words = new Set<string>()
+  for (const piece of pieces) {
+    for (const word of (piece ?? "").split(/[^가-힣A-Za-z]+/)) {
+      if (word.length >= 2 && !ROUTE_STOP_WORDS.has(word)) words.add(word)
+    }
+  }
+  return [...words]
+}
+
+/**
+ * 기사 문자 낱말과 같은 낱말이 들어간 그 거래처의 지난 경로("이천" ↔ "이천센터"처럼 한쪽이 다른 쪽에 들어가도 같다고 본다).
+ * 많이 맞은 것 먼저, 같으면 자주 쓴 경로 먼저.
+ */
+export function matchRoutesByWords(history: HistoryRow[], clientId: string, words: string[], limit = 6): RouteOption[] {
+  if (words.length === 0) return []
+  const hits = (place: string) => {
+    const placeWords = routeWords([place])
+    return words.filter((w) => placeWords.some((p) => p.includes(w) || w.includes(p))).length
+  }
+  return clientRoutes(history, clientId, 200)
+    .map((route, order) => {
+      const origin = hits(route.origin)
+      const destination = hits(route.destination)
+      return { route, order, score: origin + destination + (origin > 0 && destination > 0 ? 10 : 0) }
+    })
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, limit)
+    .map((r) => r.route)
+}

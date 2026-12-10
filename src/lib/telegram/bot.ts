@@ -23,6 +23,11 @@ export function allowedChatIds(): string[] {
     .filter(Boolean)
 }
 
+/**
+ * 버튼에서 "지금 고른 것" 표시. 초록 체크(✅)는 마지막 [등록하기] 버튼에만 써서 눈에 띄게 한다.
+ */
+export const SELECTED = "🔘 "
+
 export async function callTelegram(method: string, body: Record<string, unknown>): Promise<Response> {
   const token = process.env.TELEGRAM_BOT_TOKEN
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN이 없습니다")

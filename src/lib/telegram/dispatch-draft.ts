@@ -6,7 +6,7 @@ import { recordAuditLog } from "@/lib/audit/log"
 import { getTodayInSeoul } from "@/lib/date"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { DropoffType } from "@/lib/supabase/database.types"
-import { callTelegram } from "@/lib/telegram/bot"
+import { callTelegram, SELECTED } from "@/lib/telegram/bot"
 import {
   clientOrigins,
   contactPlan,
@@ -20,6 +20,8 @@ import {
   feeFor,
   guessClientByRoute,
   hospitalMode,
+  matchRoutesByWords,
+  routeWords,
   joinHospitals,
   originDestinations,
   parseFreightAndFee,
@@ -51,6 +53,7 @@ import { saveDispatch, sendClientText } from "@/lib/telegram/save-dispatch"
 
 type Step =
   | "client"
+  | "match"
   | "origin"
   | "dest"
   | "hospital"
@@ -136,6 +139,10 @@ type DraftData = {
   /** [따로 새 배차]를 누르면 되돌릴 예전 값과, 새 배차로 시작할 고친 문자 */
   fixUndo?: DriverFields & { freight: number | null; amounts: number[] }
   fixDriver?: DriverText
+  /** 기사 문자의 낱말(지난 경로와 맞춰 본다) */
+  driverWords?: string[]
+  /** 기사 문자 낱말과 맞는 지난 경로가 없어 새 경로를 받는 중 */
+  noMatch?: boolean
   messageId: number | null
 }
 
@@ -276,6 +283,19 @@ function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[
           [stop],
         ],
       }
+    case "match":
+      return {
+        text: [...head, "", "🔎 기사 문자와 맞는 지난 경로예요. 골라 주세요."].join("\n"),
+        keyboard: [
+          ...d.routes.map((r, i) => [{ text: `${r.origin} → ${r.destination}`, callback_data: `drm:${id}:${i}` }]),
+          [
+            { text: "📋 지난 경로 전체", callback_data: `dro:${id}` },
+            { text: "✏️ 직접 입력", callback_data: `dri:${id}` },
+          ],
+          ...(asDriver.length > 0 ? [asDriver] : []),
+          [changeClient, stop],
+        ],
+      }
     case "origin":
       return {
         text: [...head, "", "상차지를 골라 주세요."].join("\n"),
@@ -320,7 +340,7 @@ function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[
             }),
             3
           ),
-          ...(picked.length > 0 ? [[{ text: `✅ 완료 (${picked.length}곳)`, callback_data: `dhd:${id}` }]] : []),
+          ...(picked.length > 0 ? [[{ text: `👉 다 골랐어요 (${picked.length}곳)`, callback_data: `dhd:${id}` }]] : []),
           [{ text: "✏️ 직접 입력", callback_data: `dri:${id}` }, changeClient],
           [stop],
         ],
@@ -328,8 +348,18 @@ function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[
     }
     case "await_route":
       return {
-        text: [...head, "", "✏️ 경로를 보내 주세요. 예: 평택-이천 (또는 두 줄로 상차지/하차지)"].join("\n"),
-        keyboard: [[changeClient, stop]],
+        text: [
+          ...head,
+          "",
+          d.noMatch ? "기사 문자와 맞는 지난 경로가 없어요." : null,
+          "✏️ 경로를 보내 주세요. 예: 평택-이천 (또는 두 줄로 상차지/하차지)",
+        ]
+          .filter((line) => line !== null)
+          .join("\n"),
+        keyboard: [
+          ...(d.noMatch ? [[...asDriver, { text: "📋 지난 경로 전체", callback_data: `dro:${id}` }]] : []),
+          [changeClient, stop],
+        ],
       }
     case "await_dest":
       return {
@@ -373,7 +403,7 @@ function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[
       const times = d.times ?? []
       const chosen = d.timeSet && d.loadHour != null ? d.loadHour * 60 + (d.loadMinute ?? 0) : null
       const hourButton = (h: number): Button => ({
-        text: `${d.timeSet && d.loadHour === h ? "✅ " : ""}${hourLabel(h)}`,
+        text: `${d.timeSet && d.loadHour === h ? SELECTED : ""}${hourLabel(h)}`,
         callback_data: `dqh:${id}:${h}`,
       })
       return {
@@ -387,7 +417,7 @@ function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[
         keyboard: [
           ...rows(
             times.map((t) => ({
-              text: `${chosen === t ? "✅ " : ""}${timeLabel(Math.floor(t / 60), t % 60)}`,
+              text: `${chosen === t ? SELECTED : ""}${timeLabel(Math.floor(t / 60), t % 60)}`,
               callback_data: `dqt:${id}:${t}`,
             })),
             3
@@ -470,7 +500,7 @@ function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[
       const today = getTodayInSeoul()
       const load = loadDateOf(d)
       const title = (text: string): Button[] => [{ text, callback_data: `dz:${id}` }]
-      const check = (on: boolean, text: string) => `${on ? "✅ " : ""}${text}`
+      const check = (on: boolean, text: string) => `${on ? SELECTED : ""}${text}`
       const ask = ["", `📦 상차일: ${dayLabel(load)}`, `🚚 하차: ${dropText(d)}`, "", "맞으면 [등록]을 눌러 주세요."]
 
       if (d.pickDate === "drop") {
@@ -522,15 +552,15 @@ function renderStep(id: number, d: DraftData): { text: string; keyboard: Button[
               text: check(load === tomorrow, `내일 ${dayLabel(tomorrow)}`),
               callback_data: `dt:${id}:${DATE_BASE + 1}`,
             },
-            { text: otherLoad ? `✅ ${dayLabel(load)}` : "📅 날짜 선택", callback_data: `dd:${id}:0` },
+            { text: otherLoad ? `${SELECTED}${dayLabel(load)}` : "📅 날짜 선택", callback_data: `dd:${id}:0` },
           ],
           title("🚚 하차"),
           [
             { text: check(!custom && d.dropoff === "SAME_DAY", "당착"), callback_data: `do:${id}:0` },
             { text: check(!custom && d.dropoff === "NEXT_DAY", "익착"), callback_data: `do:${id}:1` },
-            { text: custom ? `✅ ${dayLabel(custom)}` : "📅 날짜 선택", callback_data: `dd:${id}:1` },
+            { text: custom ? `${SELECTED}${dayLabel(custom)}` : "📅 날짜 선택", callback_data: `dd:${id}:1` },
           ],
-          [{ text: "✅ 등록", callback_data: `dg:${id}` }],
+          [{ text: "✅ 등록하기 ✅", callback_data: `dg:${id}` }],
           [
             {
               text: `⏰ ${d.loadHour !== null && d.loadHour !== undefined ? timeLabel(d.loadHour, d.loadMinute) : "상차 시간"}`,
@@ -599,6 +629,28 @@ function afterClient(d: DraftData, history: HistoryRow[]) {
     d.picked = []
     return
   }
+  // 기사 문자에 지난 경로와 같은 낱말이 있으면 그 경로들을 먼저, 하나도 없으면 새 경로를 받는다
+  if (d.driverWords?.length) {
+    const matched = matchRoutesByWords(history, d.clientId, d.driverWords)
+    if (matched.length > 0) {
+      d.routes = matched
+      d.step = "match"
+      return
+    }
+    // 기사 문자에 경로가 있는데 맞는 게 없으면 새 경로(경로 없이 다른 말만 있으면 지난 경로에서 고르기)
+    if (d.driverOrigin && d.driverDestination) {
+      d.noMatch = true
+      d.step = "await_route"
+      return
+    }
+  }
+  originFlow(d, history)
+}
+
+/** 지난 상차지 → 하차지 고르기 */
+function originFlow(d: DraftData, history: HistoryRow[]) {
+  if (!d.clientId) return
+  d.noMatch = false
   d.origins = clientOrigins(history, d.clientId)
   if (d.origins.length === 0) {
     d.step = "await_route"
@@ -788,6 +840,7 @@ export async function startDispatchDraft(chatId: number, driver: DriverText) {
     hospitalOrigin: null,
     hospitals: [],
     picked: [],
+    driverWords: routeWords([driver.origin, driver.destination, ...driver.rest]),
     messageId: null,
   }
   // 기사 문자 경로가 지난 배차 경로와 똑같고 그 거래처가 한 곳뿐이면 그 거래처·그 경로로
@@ -852,7 +905,7 @@ export const NONE: CallbackResult = { reply: null }
 export async function handleDraftCallback(chatId: number, query: Query): Promise<CallbackResult> {
   if (/^df[ysn]:\d+$/.test(query.data ?? "")) return handleFixCallback(chatId, query)
   const match = (query.data ?? "").match(
-    /^(dc|dca|dp|dr|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dmi|dqa|dqe|dw|dwe|du|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
+    /^(dc|dca|dp|dr|drm|dro|dri|ddi|dbo|dbr|dk|dh|dhd|da|dn|dq|dqt|dqh|dmi|dqa|dqe|dw|dwe|du|dy|dt|dd|do|dj|dg|dz|dcc|dna|dx):(\d+)(?::(\d+))?$/
   )
   if (!match) return NONE
   const [, action, idText, argText] = match
@@ -984,6 +1037,18 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       afterRoute(d, await history())
       break
     }
+    case "drm": {
+      const route = d.routes[arg]
+      if (!route) return NONE
+      d.origin = route.origin
+      d.destination = route.destination
+      afterRoute(d, await history())
+      break
+    }
+    case "dro":
+      resetRoute(d)
+      originFlow(d, await history())
+      break
     case "dk":
       if (!d.driverOrigin || !d.driverDestination) return NONE
       d.origin = d.driverOrigin
@@ -992,6 +1057,7 @@ export async function handleDraftCallback(chatId: number, query: Query): Promise
       break
     case "dri":
       resetRoute(d)
+      d.noMatch = false
       d.step = "await_route"
       break
     case "ddi":

@@ -4,7 +4,7 @@ import { PAYMENT_METHOD_LABELS } from "@/lib/constants/payment-method"
 import { getTodayInSeoul } from "@/lib/date"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { PaymentMethod } from "@/lib/supabase/database.types"
-import { callTelegram } from "@/lib/telegram/bot"
+import { callTelegram, SELECTED } from "@/lib/telegram/bot"
 import {
   dayLabel,
   NONE,
@@ -168,7 +168,7 @@ function render(id: number, d: SaleDraft): { text: string; keyboard: Button[][] 
   const stop: Button = { text: "그만두기", callback_data: `sx:${id}` }
   const restart: Button = { text: "처음부터", callback_data: `sb:${id}` }
   const title = (text: string): Button[] => [{ text, callback_data: `sz:${id}` }]
-  const check = (on: boolean, text: string) => `${on ? "✅ " : ""}${text}`
+  const check = (on: boolean, text: string) => `${on ? SELECTED : ""}${text}`
 
   switch (d.step) {
     case "start": {
@@ -256,7 +256,7 @@ function render(id: number, d: SaleDraft): { text: string; keyboard: Button[][] 
             }),
             3
           ),
-          ...(picked.length > 0 ? [[{ text: `✅ 완료 (${picked.length}곳)`, callback_data: `shd:${id}` }]] : []),
+          ...(picked.length > 0 ? [[{ text: `👉 다 골랐어요 (${picked.length}곳)`, callback_data: `shd:${id}` }]] : []),
           [
             { text: "✏️ 하차지 직접 입력", callback_data: `sdi:${id}` },
             { text: "◂ 상차지 다시", callback_data: `sbo:${id}` },
@@ -345,10 +345,10 @@ function render(id: number, d: SaleDraft): { text: string; keyboard: Button[][] 
             { text: check(d.saleDate === yesterday, "어제"), callback_data: `st:${id}:${DATE_BASE - 1}` },
             { text: check(d.saleDate === today, "오늘"), callback_data: `st:${id}:${DATE_BASE}` },
             { text: check(d.saleDate === tomorrow, "내일"), callback_data: `st:${id}:${DATE_BASE + 1}` },
-            { text: other ? `✅ ${dayLabel(d.saleDate)}` : "📅 선택", callback_data: `sd:${id}` },
+            { text: other ? `${SELECTED}${dayLabel(d.saleDate)}` : "📅 선택", callback_data: `sd:${id}` },
           ],
           ...(needBilling ? [[{ text: "🧾 청구처 바꾸기", callback_data: `sbl:${id}` }]] : []),
-          [{ text: "✅ 등록", callback_data: `sg:${id}` }],
+          [{ text: "✅ 등록하기 ✅", callback_data: `sg:${id}` }],
           [
             { text: "경로 바꾸기", callback_data: `sch:${id}` },
             { text: "금액 바꾸기", callback_data: `sam:${id}` },
