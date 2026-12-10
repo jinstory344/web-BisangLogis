@@ -1,12 +1,7 @@
-import {
-  MAX_CATEGORY_NAME_LENGTH,
-  normalizeCategoryName,
-} from "@/lib/constants/expense-categories"
+import { MAX_CATEGORY_NAME_LENGTH, normalizeCategoryName } from "@/lib/constants/expense-categories"
 
 /** DB 행(정렬값·만든 시각)으로 카드 이름 순서를 정한다. */
-export function sortCardNames(
-  rows: readonly { name: string; sort_order: number; created_at: string }[]
-): string[] {
+export function sortCardNames(rows: readonly { name: string; sort_order: number; created_at: string }[]): string[] {
   return [...rows]
     .sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at))
     .map((row) => row.name)
@@ -52,8 +47,29 @@ export function matchCardName(names: readonly string[], token: string): string |
   const key = (value: string) => value.replace(/\s+/g, "").toLowerCase()
   const target = key(token)
   if (!target) return null
-  const exact = names.find((name) => key(name) === target)
+  const find = (k: string) => {
+    const exact = names.find((name) => key(name) === k)
+    if (exact) return exact
+    const alias = CARD_ALIASES[k]
+    return alias ? (names.find((name) => key(name) === key(alias)) ?? null) : null
+  }
+  const exact = find(target)
   if (exact) return exact
   const short = target.replace(/카드$/, "")
-  return short && short !== target ? (names.find((name) => key(name) === short) ?? null) : null
+  return short && short !== target ? find(short) : null
+}
+
+/**
+ * 텔레그램에 짧게 쓰는 카드 줄임말 → 카드 이름 ("삼복" → "삼성복지").
+ * 같은 이름의 카드가 실제로 있으면 그 카드가 먼저다.
+ */
+export const CARD_ALIASES: Readonly<Record<string, string>> = {
+  삼복: "삼성복지",
+  신복: "신한복지",
+  기업: "우리기업",
+}
+
+/** 말로 한 줄 입력을 나눌 때 쓸 줄임말 (해당 카드가 있는 것만) */
+export function cardAliasesFor(names: readonly string[]): string[] {
+  return Object.keys(CARD_ALIASES).filter((alias) => matchCardName(names, alias) !== null)
 }

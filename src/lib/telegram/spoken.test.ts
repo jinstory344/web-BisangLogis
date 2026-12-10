@@ -80,7 +80,20 @@ describe("말로 한 줄에 넣은 메시지", () => {
       liters: 50,
     })
     const card = parseExpenseLines(["차량 주차 5천 원 삼성 복지"], { today, categories, cards: ["삼성복지"] })
-    expect(card.ok && card.value).toMatchObject({ category_major: "차량", category_minor: "주차", amount: 5000, card_name: "삼성복지" })
+    expect(card.ok && card.value).toMatchObject({
+      category_major: "차량",
+      category_minor: "주차",
+      amount: 5000,
+      card_name: "삼성복지",
+    })
+    // 카드 줄임말: 삼복=삼성복지, 신복=신한복지, 기업=우리기업
+    const cards = ["삼성복지", "신한복지", "우리기업"]
+    const short = parseExpenseLines(["차량 주차 5천 원 삼복"], { today, categories, cards })
+    expect(short.ok && short.value).toMatchObject({ amount: 5000, card_name: "삼성복지" })
+    const lines = parseExpenseLines(["주유비", "8만 기업"], { today, categories, cards })
+    expect(lines.ok && lines.value).toMatchObject({ amount: 80_000, card_name: "우리기업" })
+    const own = parseExpenseLines(["주유비", "8만", "신복"], { today, categories, cards })
+    expect(own.ok && own.value).toMatchObject({ card_name: "신한복지" })
   })
 
   it("배차", () => {
@@ -106,7 +119,12 @@ describe("말로 한 줄에 넣은 메시지", () => {
       clients,
       vehicles,
     })
-    expect(two.ok && two.value).toMatchObject({ client_id: "c-jo", origin: "부산", destination: "대구", vehicle_id: "v-1" })
+    expect(two.ok && two.value).toMatchObject({
+      client_id: "c-jo",
+      origin: "부산",
+      destination: "대구",
+      vehicle_id: "v-1",
+    })
   })
 
   it("줄을 나눠 쓴 원래 방식은 그대로", () => {

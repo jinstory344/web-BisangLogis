@@ -39,4 +39,13 @@ describe("expense-cards", () => {
     expect(matchCardName(cards, "신한복지 카드")).toBe("신한복지")
     expect(matchCardName(cards, "카드")).toBeNull()
   })
+
+  it("줄임말: 삼복·신복·기업", () => {
+    const cards = ["신한복지", "삼성복지", "삼성", "우리기업"]
+    expect(matchCardName(cards, "삼복")).toBe("삼성복지")
+    expect(matchCardName(cards, "신복")).toBe("신한복지")
+    expect(matchCardName(cards, "기업")).toBe("우리기업")
+    expect(matchCardName(cards, "기업카드")).toBe("우리기업")
+    expect(matchCardName(["신한"], "신복")).toBeNull()
+  })
 })

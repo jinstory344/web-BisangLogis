@@ -1,4 +1,4 @@
-import { matchCardName } from "@/lib/constants/expense-cards"
+import { cardAliasesFor, matchCardName } from "@/lib/constants/expense-cards"
 import { isFuelCategory } from "@/lib/fuel"
 import type { ExpensePaymentMethod } from "@/lib/supabase/database.types"
 import {
@@ -136,7 +136,10 @@ function parseCategoryLine(
   line: string,
   categories: ExpenseCategoryOption[]
 ): ParseResult<ExpenseCategoryOption> | null {
-  const parts = line.split(/[,，>›]/).map((p) => p.trim()).filter(Boolean)
+  const parts = line
+    .split(/[,，>›]/)
+    .map((p) => p.trim())
+    .filter(Boolean)
   let pool = categories
   let query = parts[0] ?? ""
   if (parts.length >= 2) {
@@ -161,7 +164,12 @@ export function parseExpenseLines(
   const cardNames = ctx.cards ?? []
   const lines = isSpokenLine(input)
     ? splitSpoken(input[0], {
-        names: [...cardNames, ...cardNames.map((c) => `${c}카드`), ...ctx.categories.map((c) => c.minor)],
+        names: [
+          ...cardNames,
+          ...cardNames.map((c) => `${c}카드`),
+          ...cardAliasesFor(cardNames),
+          ...ctx.categories.map((c) => c.minor),
+        ],
         heads: [...new Set(ctx.categories.map((c) => c.major))],
       })
     : input
