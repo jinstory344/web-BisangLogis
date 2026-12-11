@@ -65,7 +65,7 @@ export function buildSaleInfo(sale: ParsedSale, me: MyVehicle | null): string {
   const [, m, d] = sale.sale_date.split("-").map(Number)
   const weekday = WEEKDAYS[new Date(`${sale.sale_date}T00:00:00Z`).getUTCDay()]
   return [
-    `[${m}월 ${d}일 ${weekday}요일]`,
+    `[${m}/${d}(${weekday})]`,
     `${sale.origin} - ${sale.destination}`,
     [sale.cargo_note, sale.weight_ton ? `${sale.weight_ton}톤` : null].filter(Boolean).join(" "),
     me?.plateNo,

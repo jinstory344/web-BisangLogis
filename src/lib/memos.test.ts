@@ -34,7 +34,7 @@ describe("memos", () => {
 
   it("배차정보 문구 — 보내 준 예시 모양 그대로", () => {
     expect(buildDispatchInfo(dispatch)).toBe(
-      "[11월 17일 화요일]\n인천남동 - 광주 삼진냉장\n냉동3p\n서울86바7754\n김진승\n01027460344\n운임18만원"
+      "[11/17(화)]\n인천남동 - 광주 삼진냉장\n냉동3p\n서울86바7754\n김진승\n01027460344\n운임18만원"
     )
   })
 
@@ -52,7 +52,7 @@ describe("memos", () => {
       driver_phone_snapshot: "",
       freight_amount: null,
     } as DispatchRow
-    expect(buildDispatchInfo(bare)).toBe("[11월 17일 화요일]\n인천남동 - 광주 삼진냉장\n김진승")
+    expect(buildDispatchInfo(bare)).toBe("[11/17(화)]\n인천남동 - 광주 삼진냉장\n김진승")
   })
 
   it("경로에 맞는 배차메모 고르기", () => {

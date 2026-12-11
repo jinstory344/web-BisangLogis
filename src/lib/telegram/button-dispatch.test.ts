@@ -395,7 +395,7 @@ describe("상차 시간·물량 단계", () => {
       driver_phone_snapshot: "010-5121-4888",
       freight_amount: 300000,
     } as never)
-    expect(text.split("\n").slice(0, 4)).toEqual(["[12월 10일 목요일]", "09시", "인천 - 이천", "냉동3p"])
+    expect(text.split("\n").slice(0, 4)).toEqual(["[12/10(목)]", "09시", "인천 - 이천", "냉동3p"])
   })
 })
 

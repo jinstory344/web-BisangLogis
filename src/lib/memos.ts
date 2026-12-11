@@ -22,13 +22,13 @@ function cargoLine(dispatch: DispatchRow): string {
 
 /**
  * 거래처에게 보내는 배차정보 문구.
- * [11월 17일 화요일] / 경로 / 냉동3p / 차량번호 / 차주 / 전화 / 운임18만원 — 빈 칸은 줄째로 뺀다.
+ * [11/17(화)] / 경로 / 냉동3p / 차량번호 / 차주 / 전화 / 운임18만원 — 빈 칸은 줄째로 뺀다.
  */
 export function buildDispatchInfo(dispatch: DispatchRow): string {
   const [, m, d] = dispatch.dispatch_date.split("-").map(Number)
   const weekday = WEEKDAYS[new Date(`${dispatch.dispatch_date}T00:00:00Z`).getUTCDay()]
   const lines = [
-    `[${m}월 ${d}일 ${weekday}요일]`,
+    `[${m}/${d}(${weekday})]`,
     // 상차 시간: 날짜 바로 아래 "09시"
     dispatch.load_hour != null
       ? `${String(dispatch.load_hour).padStart(2, "0")}시${dispatch.load_minute ? ` ${String(dispatch.load_minute).padStart(2, "0")}분` : ""}`
