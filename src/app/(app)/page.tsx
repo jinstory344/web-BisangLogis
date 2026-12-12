@@ -2,6 +2,7 @@ import { cache, Suspense, type ReactNode } from "react"
 
 import { ChristmasBand, isChristmasSeason } from "@/components/layout/christmas-band"
 import { HomeTitle } from "@/components/layout/home-title"
+import { HomeCheckStrip } from "@/components/ledger/home-check-strip"
 import { PageTitle } from "@/components/layout/page-title"
 import { StickyHead } from "@/components/layout/sticky-head"
 import { SearchButton } from "@/components/layout/search-button"
@@ -233,6 +234,11 @@ export default async function LedgerPage({
               <SummarySlot {...slot} />
             </Suspense>
           </StickyHead>
+
+          {/* 확인할 것(미입금·계산서): 있을 때만 한 줄, 목록 내리면 같이 올라간다 */}
+          <Suspense fallback={null}>
+            <HomeCheckStrip today={today} />
+          </Suspense>
 
           <Suspense fallback={<ContentFallback />}>
             <ContentSlot {...slot} />
