@@ -140,11 +140,14 @@
   }
   html {
     @apply font-sans;
+    /* 아이폰 시계줄 높이 (홈 화면 앱에서만 값이 있음). 위 고정 머리는 모두 이만큼 내려 붙인다. */
+    --sat: env(safe-area-inset-top, 0px);
     /* 아이폰 위아래 반동을 끈다 — 맨 위 쓸어내리기는 PullToRefresh가 사파리처럼 직접 보여 준다 */
     overscroll-behavior-y: none;
   }
   body {
     overscroll-behavior-y: none;
+    padding-top: var(--sat);
   }
 }
 

@@ -48,7 +48,7 @@ export function LedgerDayView({
     <>
       <LedgerKindChips value={kind} onChange={choose} counts={counts} monthLabel={`${Number(anchor.slice(5, 7))}월`} />
       {/* 날짜 줄은 위 고정 머리 + 거르기 줄(52px + 아래 선 1px) 밑에 붙는다 */}
-      <LedgerDayList buckets={buckets} dayStickyTopClassName="top-[calc(var(--sticky-head-h,0px)_+_52px)]" />
+      <LedgerDayList buckets={buckets} dayStickyTopClassName="top-[calc(var(--sticky-head-h,0px)_+_52px_+_var(--sat))]" />
     </>
   )
 }

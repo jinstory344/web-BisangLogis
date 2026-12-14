@@ -14,7 +14,7 @@ import { SearchButton } from "@/components/layout/search-button"
 export const LIST_PAGE_HEAD_PX = 113
 
 export const LIST_SUB_STICKY_CLASS =
-  "sticky top-[113px] z-20 -mx-4 bg-background px-4"
+  "sticky top-[calc(113px_+_var(--sat))] z-20 -mx-4 bg-background px-4"
 
 /** 목록 위 거르기 칩을 조금 작게 (36px) — 비상 화면 칩과 같은 크기 */
 export const LIST_CHIP_CLASS = "min-h-9 px-3.5 text-[13px]"
@@ -45,7 +45,7 @@ export function ListPageHead({
   viewTabs?: ReactNode
 }) {
   return (
-    <div className="sticky top-0 z-30 -mx-4 bg-background px-4 pt-6">
+    <div className="sticky top-[var(--sat)] z-30 -mx-4 bg-background px-4 pt-6">
       <header className="grid h-10 grid-cols-[2.5rem_1fr_2.5rem] items-center">
         <SearchButton />
         <TitleWithAddon addon={titleAddon}>

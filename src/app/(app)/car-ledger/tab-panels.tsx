@@ -62,7 +62,7 @@ export function TabPanels({
           높이를 재서(--sticky-head-h) 목록의 날짜 줄이 이 묶음 바로 밑에 붙어 고정되게 한다 */}
       <StickyHead
         topPx={headPx - 1}
-        style={{ top: headPx - 1 }}
+        style={{ top: `calc(${headPx - 1}px + var(--sat))` }}
         className="z-20 -mx-4 -mt-3 flex flex-col gap-2 px-4 pt-3 pb-2 md:static md:mx-0 md:mt-0 md:px-0 md:pt-0"
       >
       {before}

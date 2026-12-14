@@ -69,7 +69,7 @@ export default async function TaxInvoiceDetailPage({ params }: { params: Promise
     <div className="px-4 pb-8 md:p-6">
       <div className="mx-auto flex max-w-lg flex-col gap-4">
         {/* 목록 화면처럼 위에 여백을 두고 고정 — 아이폰 시계줄 밑에서 흐려 보이지 않게 */}
-        <div className="sticky top-0 z-30 -mx-4 bg-background px-4 pt-6 pb-1 md:static md:pt-0">
+        <div className="sticky top-[var(--sat)] z-30 -mx-4 bg-background px-4 pt-6 pb-1 md:static md:pt-0">
           <FormPageHeader title="계산서" backHref="/tax-invoices" backLabel="목록" barClassName="bg-red-400" />
         </div>
 

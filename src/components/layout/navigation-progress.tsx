@@ -47,7 +47,7 @@ export function NavigationProgress() {
     <div
       role="progressbar"
       aria-label="화면 불러오는 중"
-      className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden"
+      className="pointer-events-none fixed inset-x-0 top-[var(--sat)] z-50 h-0.5 overflow-hidden"
     >
       <div className="h-full w-1/3 animate-[nav-progress_1s_ease-in-out_infinite] bg-red-400" />
     </div>

@@ -180,7 +180,7 @@ export function SalesList({
   return (
     <>
       {selected.size > 0 ? (
-        <div className="sticky top-0 z-20 mb-3 flex items-center gap-2 rounded-md border bg-muted p-2">
+        <div className="sticky top-[var(--sat)] z-20 mb-3 flex items-center gap-2 rounded-md border bg-muted p-2">
           <span className="text-sm">{selected.size}건 선택됨</span>
           <Button
             type="button"

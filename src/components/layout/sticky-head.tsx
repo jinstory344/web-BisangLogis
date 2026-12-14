@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { cn } from "@/lib/utils"
 
 /** 고정 머리 바로 아래에 붙어 고정될 것(칩 줄·"고정/전체" 묶음 머리)이 쓰는 top 값 */
-export const UNDER_STICKY_HEAD = "top-[var(--sticky-head-h,0px)]"
+export const UNDER_STICKY_HEAD = "top-[calc(var(--sticky-head-h,0px)_+_var(--sat))]"
 
 /**
  * 스크롤해도 위에 고정되는 머리. 자기 높이를 재서 --sticky-head-h에 적어 두어,
@@ -43,7 +43,7 @@ export function StickyHead({
   }, [topPx])
 
   return (
-    <div ref={ref} style={style} className={cn("sticky top-0 z-30 bg-background", className)}>
+    <div ref={ref} style={style} className={cn("sticky top-[var(--sat)] z-30 bg-background", className)}>
       {children}
     </div>
   )

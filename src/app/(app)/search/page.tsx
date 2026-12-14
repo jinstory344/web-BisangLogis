@@ -368,7 +368,7 @@ export default async function SearchPage({
     <div className="px-4 pb-4 md:px-6 md:pb-6">
       <div className="mx-auto flex max-w-2xl flex-col gap-3">
         {/* 위에 고정되는 부분: 목록을 내려도 제목·검색창·탭·기간·합계가 그대로 보인다 */}
-        <div className="sticky top-0 z-20 -mx-4 bg-background px-4 pt-3 md:-mx-6 md:px-6 md:pt-6">
+        <div className="sticky top-[var(--sat)] z-20 -mx-4 bg-background px-4 pt-3 md:-mx-6 md:px-6 md:pt-6">
           <header className="grid grid-cols-[2.75rem_1fr_2.75rem] items-center">
             <Link
               href="/"

@@ -88,7 +88,7 @@ export default async function CarLedgerPage({
       </div>
     </>
   )
-  const headClassName = "sticky top-0 z-30 -mx-4 bg-background px-4 pt-6 md:static md:mx-0 md:px-0 md:pt-0"
+  const headClassName = "sticky top-[var(--sat)] z-30 -mx-4 bg-background px-4 pt-6 md:static md:mx-0 md:px-0 md:pt-0"
   // 일일(탭) 화면은 아래 비용 박스·탭 줄 묶음이 높이를 재므로 그냥 고정, 달력 등은 머리 높이를 재서
   // 그날 내역의 날짜 줄이 머리 바로 밑에 붙게 한다
   const head =

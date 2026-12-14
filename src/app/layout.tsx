@@ -26,6 +26,10 @@ export const metadata: Metadata = {
   // 아이폰 "홈 화면에 추가" 때 기본 이름 (상태 표시줄 모양은 지금처럼 theme-color를 따른다)
   appleWebApp: {
     title: "비상",
+    // 시계줄까지 앱 화면으로 쓴다(black-translucent). 기본값으로 두면 아이폰 홈 화면 앱이
+    // 시계줄 밑에서 화면을 시작하면서 높이는 전체 화면으로 잡아, 하단 탭·떠 있는 버튼이 시계줄 높이만큼
+    // 아래로 밀려 잘린다(2026-12 아이폰). 위쪽은 body 위 여백(--sat)과 시계줄 가림막으로 채운다.
+    statusBarStyle: "black-translucent",
     // 홈 화면 앱을 켤 때 까만 화면 대신 로고 시작 화면 (아이폰 기종별 크기, public/splash)
     startupImage: SPLASH_SIZES.map(([w, h, r]) => ({
       url: `/splash/splash-${w * r}x${h * r}.png`,
@@ -57,6 +61,8 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
+        {/* 시계줄 자리 가림막 — 스크롤한 내용이 시계줄 밑으로 비치지 않게 (홈 화면 앱에서만 높이가 생김) */}
+        <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 z-40 h-[var(--sat)] bg-background" />
         {children}
         <Toaster />
         <ServiceWorkerRegister />
