@@ -1,6 +1,6 @@
 "use client"
 
-import { ChevronLeft, FileSpreadsheet } from "lucide-react"
+import { ChevronLeft, Download, FileSpreadsheet, Share } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useState, useTransition } from "react"
 import { toast } from "sonner"
@@ -43,7 +43,7 @@ function rangeOf(key: PeriodKey, custom: { from: string; to: string }): { from: 
 
 /**
  * 엑셀 내보내기 (사용자 고른 흐름): 무엇을(매출·지출·배차·거래처·차량) · 기간 → [엑셀 파일 만들기]
- * → 아이폰 공유창(카톡·메일·파일에 저장). 공유창이 없으면(컴퓨터) 그냥 내려받는다.
+ * → 폰은 공유창(카톡·메일·파일에 저장), 컴퓨터는 바로 내려받기. 만든 뒤엔 [저장하기]·[공유하기] 버튼이 남는다.
  */
 export function ExportForm({ initialCounts }: { initialCounts: Record<ExportKind, number> }) {
   const router = useRouter()
@@ -54,20 +54,71 @@ export function ExportForm({ initialCounts }: { initialCounts: Record<ExportKind
   const [counts, setCounts] = useState(initialCounts)
   const [isCounting, startCounting] = useTransition()
   const [isMaking, setIsMaking] = useState(false)
-  // 파일은 만들었는데 아이폰이 공유창을 막았을 때(누른 뒤 시간이 지나서): [공유하기]를 한 번 더 누르게
+  // 만든 파일: 아래에 [저장하기]·[공유하기] 버튼을 띄워 다시 저장·공유할 수 있게
   const [readyFile, setReadyFile] = useState<File | null>(null)
+
+  /** 폰(손가락 화면)만 공유창을 먼저 띄운다. 컴퓨터는 공유창이 '다른 이름으로 저장'이 아니라서 바로 저장 */
+  function isTouchDevice() {
+    return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
+  }
+
+  function canShareFile(file: File) {
+    return typeof navigator !== "undefined" && !!navigator.canShare?.({ files: [file] })
+  }
 
   async function share(file: File) {
     try {
       await navigator.share({ files: [file], title: file.name })
-      setReadyFile(null)
+    } catch (err) {
+      if (err instanceof DOMException && (err.name === "AbortError" || err.name === "NotAllowedError")) return
+      toast.error("공유하지 못했어요")
+    }
+  }
+
+  /** 내려받기 폴더로 바로 저장 */
+  function download(file: File) {
+    const url = URL.createObjectURL(file)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = file.name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  }
+
+  /** [저장하기]: 크롬·엣지는 '다른 이름으로 저장' 창, 나머지는 내려받기 */
+  async function saveAs(file: File) {
+    const picker = (
+      window as unknown as {
+        showSaveFilePicker?: (opts: unknown) => Promise<{
+          createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>
+        }>
+      }
+    ).showSaveFilePicker
+    if (!picker) {
+      download(file)
+      toast.success(`${file.name} 내려받았어요`)
+      return
+    }
+    try {
+      const handle = await picker({
+        suggestedName: file.name,
+        types: [
+          {
+            description: "엑셀 파일",
+            accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] },
+          },
+        ],
+      })
+      const writable = await handle.createWritable()
+      await writable.write(file)
+      await writable.close()
+      toast.success(`${file.name} 저장했어요`)
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return
-      if (err instanceof DOMException && err.name === "NotAllowedError") {
-        setReadyFile(file)
-        return
-      }
-      throw err
+      download(file)
+      toast.success(`${file.name} 내려받았어요`)
     }
   }
 
@@ -95,16 +146,13 @@ export function ExportForm({ initialCounts }: { initialCounts: Record<ExportKind
       if (!res.ok) throw new Error(await res.text())
       const blob = await res.blob()
       const file = new File([blob], fileName, { type: blob.type })
-      // 아이폰: 공유창(카톡·메일·파일에 저장). 안 되면 내려받기
-      if (navigator.canShare?.({ files: [file] })) {
+      setReadyFile(file)
+      if (isTouchDevice() && canShareFile(file)) {
+        // 폰: 공유창(카톡·메일·파일에 저장). 막히면 아래 [공유하기]를 누르면 된다
         await share(file)
       } else {
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement("a")
-        a.href = url
-        a.download = fileName
-        a.click()
-        setTimeout(() => URL.revokeObjectURL(url), 10_000)
+        // 컴퓨터: 바로 내려받기 + 아래 [다른 이름으로 저장] 버튼
+        download(file)
         toast.success(`${fileName} 내려받았어요`)
       }
     } catch (err) {
@@ -227,13 +275,32 @@ export function ExportForm({ initialCounts }: { initialCounts: Record<ExportKind
       </div>
 
       {readyFile ? (
-        <button
-          type="button"
-          onClick={() => void share(readyFile).catch(() => toast.error("공유하지 못했어요"))}
-          className="mt-4 flex h-12 items-center justify-center rounded-xl bg-[#30a46c] text-base font-semibold text-white"
-        >
-          파일이 준비됐어요 · 공유하기
-        </button>
+        <div className="mt-4 flex flex-col gap-2 rounded-xl border px-4 py-3">
+          <p className="text-sm">
+            <span className="font-semibold">파일이 준비됐어요</span>
+            <span className="block truncate text-xs text-muted-foreground">{readyFile.name}</span>
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void saveAs(readyFile)}
+              className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#30a46c] text-[15px] font-semibold text-white active:opacity-80"
+            >
+              <Download className="size-4" />
+              {isTouchDevice() ? "저장하기" : "다른 이름으로 저장"}
+            </button>
+            {canShareFile(readyFile) ? (
+              <button
+                type="button"
+                onClick={() => void share(readyFile)}
+                className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-muted text-[15px] font-semibold active:opacity-80"
+              >
+                <Share className="size-4" />
+                공유하기
+              </button>
+            ) : null}
+          </div>
+        </div>
       ) : null}
 
       <button
