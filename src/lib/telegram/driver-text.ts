@@ -40,7 +40,7 @@ export const ROUTE_SPLIT = /\s*(?:->|→|➡|~|>)\s*|(?<=[가-힣)])\s*[-–—]
 const NAME = /^[가-힣]{2,4}$/
 const NAME_SUFFIX = /\s*(?:기사님|기사|님)$/
 /** "16P", "16 파렛" — 파렛 수만 쓴 물량 */
-const PALLET = /^(\d{1,2})\s*(?:p|plt|파렛|파레트)$/i
+const PALLET = /^(\d{1,2})\s*(?:p|plt|파렛|파레트|빠|빠렛|빠레트)$/i
 
 export function hasPlate(text: string): boolean {
   return PLATE.test(text)
@@ -90,12 +90,18 @@ export function parseDriverText(lines: string[], today: string): DriverText | nu
 
   for (const raw of lines) {
     let line = raw.trim()
+    // 차량번호·전화가 있던 줄이면 그 옆 이름은 기사 이름("경기84바8658 김진용 010…창원~광주 26만")
+    let idLine = false
     const phone = line.match(PHONE)
     if (phone && result.phone === null) {
       result.phone = formatPhone(phone[0])
       line = line.replace(phone[0], " ")
+      idLine = true
     }
-    if (line.match(PLATE)?.[0] === plateMatch[0]) line = line.replace(plateMatch[0], " ")
+    if (line.match(PLATE)?.[0] === plateMatch[0]) {
+      line = line.replace(plateMatch[0], " ")
+      idLine = true
+    }
     line = line.replace(/^(?:이름|성함|차량번호|차번호?|연락처|전화번호?|핸드폰)[:：]?\s*/, "").trim()
     if (!line) continue
 
@@ -143,6 +149,10 @@ export function parseDriverText(lines: string[], today: string): DriverText | nu
     if (tokens.length >= 2) {
       const kept: string[] = []
       for (const token of tokens) {
+        if (idLine && result.driverName === null && NAME.test(token.replace(NAME_SUFFIX, ""))) {
+          result.driverName = token.replace(NAME_SUFFIX, "")
+          continue
+        }
         if (result.driverAmount === null && /\d(?:만|원)$/.test(token)) {
           const amount = parseDriverAmount(token)
           if (amount !== null && amount >= 1000) {

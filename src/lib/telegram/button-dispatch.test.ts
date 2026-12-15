@@ -57,6 +57,24 @@ describe("기사 문자 읽기", () => {
     })
   })
 
+  it("차량번호·이름·전화·경로·운임이 한 줄 (전화 뒤에 바로 경로)", () => {
+    const d = parseDriverText(["경기84바8658 김진용 01024205566창원~전광주 26만"], today)
+    expect(d).toMatchObject({
+      driverName: "김진용",
+      plateNo: "경기84바8658",
+      phone: "010-2420-5566",
+      origin: "창원",
+      destination: "전광주",
+      driverAmount: 260000,
+    })
+  })
+
+  it("이름 먼저, 띄어 쓴 전화, '16빠'는 파렛", () => {
+    const d = parseDriverText(["김진철 경기80사1025 010 3686 8137 16빠"], today)
+    expect(d).toMatchObject({ driverName: "김진철", plateNo: "경기80사1025", phone: "010-3686-8137", cargoNote: "16p" })
+    expect(d?.origin).toBeNull()
+  })
+
   it("병원 여러 곳 경로", () => {
     const d = parseDriverText(["홍길동", "경기12가3456", "피셔-칠곡경북대,부산대병원"], today)
     expect(d?.origin).toBe("피셔")
