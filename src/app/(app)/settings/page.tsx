@@ -1,4 +1,4 @@
-import { Building2, ChevronRight, FileSpreadsheet, Receipt, Trash2, UserRound } from "lucide-react"
+import { Building2, ChevronRight, FileSpreadsheet, NotebookTabs, Receipt, Trash2, UserRound } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import type { ReactNode } from "react"
@@ -60,13 +60,21 @@ export default async function SettingsPage() {
           </div>
         </Section>
 
-        <Section title="계산서">
+        <Section title="계산서 · 정산">
           <Link
             href="/tax-invoices"
             className="flex h-12 items-center gap-3 border-b px-4 text-[15px] last:border-b-0 active:bg-muted"
           >
             <Receipt className="size-5" />
             <span className="flex-1">계산서 (손택스 발행 도우미)</span>
+            <ChevronRight className="size-4 text-muted-foreground" />
+          </Link>
+          <Link
+            href="/settlement"
+            className="flex h-12 items-center gap-3 border-b px-4 text-[15px] last:border-b-0 active:bg-muted"
+          >
+            <NotebookTabs className="size-5" />
+            <span className="flex-1">월말 정산 (거래처 원장 · 기사 입금)</span>
             <ChevronRight className="size-4 text-muted-foreground" />
           </Link>
         </Section>

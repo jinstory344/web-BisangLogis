@@ -3,6 +3,7 @@ import {
   BarChart3,
   Building2,
   Gauge,
+  NotebookTabs,
   Receipt,
   Route,
   Send,
@@ -41,6 +42,7 @@ export const secondaryNavItems: NavItem[] = [
   { label: "통계", href: "/stats", icon: BarChart3 },
   { label: "차계부", href: "/car-ledger", icon: Gauge },
   { label: "거래처", href: "/clients", icon: Building2 },
+  { label: "월말 정산", href: "/settlement", icon: NotebookTabs },
   { label: "설정", href: "/settings", icon: Settings },
 ]
 
@@ -60,6 +62,7 @@ export const sidebarNavGroups: NavItem[][] = [
     { label: "통계", href: "/stats", icon: BarChart3 },
     { label: "차계부", href: "/car-ledger", icon: Gauge },
     { label: "계산서", href: "/tax-invoices", icon: Receipt },
+    { label: "월말 정산", href: "/settlement", icon: NotebookTabs },
   ],
   [
     { label: "배차", href: "/dispatches", icon: Route },

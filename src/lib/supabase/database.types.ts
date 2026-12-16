@@ -61,6 +61,10 @@ export type ClientRow = BaseColumns & {
   pin_order: number | null
   /** 세금계산서 발행 방식. DB 기본값 PER_SALE. */
   invoice_mode: ClientInvoiceMode
+  /** 매달 말일 거래처 원장을 보내는 곳 (월말 정산 화면·말일 알림). DB 기본값 false. */
+  monthly_ledger: boolean
+  /** 거래처 원장의 거래처명(정식 상호). null이면 name */
+  ledger_name: string | null
 }
 
 /** 거래처 담당자 (거래처마다 여러 명). clients.contact_name/phone은 첫 번째 담당자로 맞춰 둔다. */
@@ -115,6 +119,8 @@ export type DispatchRow = BaseColumns & {
   /** 수수료 — 일부 거래처에 한해 발생. 단순 기록용이며 매출과 자동 연결되지 않는다. */
   fee_amount: number
   memo: string | null
+  /** 기사에게 운임(운임 − 수수료)을 입금한 때. null = 미입금 (월말 정산 체크) */
+  driver_paid_at: string | null
 }
 
 /**
@@ -365,6 +371,14 @@ export type InvoicePartyRow = BaseColumns & {
 }
 
 /** 텔레그램 봇 "버튼 배차"의 진행 중 상태(서버 전용, 임시). data 모양은 lib/telegram/dispatch-draft.ts */
+/** 거래처 원장 장소 표기: 배차에 적은 출발지·도착지(raw) → 원장 표기(display) */
+export type LedgerPlaceNameRow = {
+  raw: string
+  display: string
+  created_at: string
+  updated_at: string | null
+}
+
 export type TelegramDispatchDraftRow = {
   id: number
   chat_id: number
@@ -406,6 +420,7 @@ export type Database = {
       settings: TableDef<SettingsRow>
       telegram_dispatch_drafts: TableDef<TelegramDispatchDraftRow>
       invoice_parties: TableDef<InvoicePartyRow>
+      ledger_place_names: TableDef<LedgerPlaceNameRow>
     }
     Views: Record<string, never>
     Functions: {

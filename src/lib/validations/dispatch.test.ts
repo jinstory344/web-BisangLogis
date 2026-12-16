@@ -133,6 +133,7 @@ const baseRow: DispatchRow = {
   freight_amount: 550000,
   fee_amount: 30000,
   memo: "냉동소량",
+  driver_paid_at: null,
 }
 
 describe("dispatchRowToFormValues (수정 화면)", () => {
