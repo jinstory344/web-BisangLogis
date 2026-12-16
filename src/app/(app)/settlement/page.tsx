@@ -4,6 +4,7 @@ import Link from "next/link"
 
 import { ListPageHead } from "@/components/list/list-page-head"
 import { TotalsRow } from "@/components/list/totals-row"
+import { ledgerMail } from "@/lib/ledger-mail"
 import { defaultSettlementMonth, isMonth, ledgerFileName, shiftMonth } from "@/lib/client-ledger"
 import { formatMonthDay, formatYearMonth, getTodayInSeoul } from "@/lib/date"
 import { formatKRW } from "@/lib/money"
@@ -126,7 +127,7 @@ function LedgerTab({ data }: { data: Settlement }) {
   }))
   return (
     <>
-      <LedgerShare files={files} month={data.month} />
+      <LedgerShare files={files} mail={ledgerMail(data.month)} />
       {data.ledgers.map((ledger) => (
         <section key={ledger.clientId} className="flex flex-col gap-1">
           <div className="flex items-baseline justify-between px-1">
