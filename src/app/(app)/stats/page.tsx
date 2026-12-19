@@ -15,11 +15,13 @@ import { DispatchSummary } from "../dispatches/dispatch-summary"
 import { getExpenseCategories } from "../expenses/categories"
 import { ExpenseSummary } from "../expenses/expense-summary"
 import { SalesSummary } from "../sales/sales-summary"
+import { ProfitSummary } from "./profit-summary"
 
 const STAT_TYPES = [
   { value: "sales", label: "매출" },
   { value: "expenses", label: "지출" },
   { value: "dispatches", label: "배차" },
+  { value: "profit", label: "수익" },
 ] as const
 
 type StatType = (typeof STAT_TYPES)[number]["value"]
@@ -30,7 +32,7 @@ function parseStatType(raw: string | string[] | undefined): StatType {
 }
 
 /**
- * 통계(하단 탭): 매출 · 지출 · 배차의 월간 집계를 한곳에서 본다.
+ * 통계(하단 탭): 매출 · 지출 · 배차의 월간 집계와 수익(부가세 포함)을 한곳에서 본다.
  * 머리 오른쪽 달력 아이콘으로 달을 고르고(주소의 from), 이전·다음 달은 좌우로 쓸어 넘긴다.
  */
 export default async function StatsPage({
@@ -57,7 +59,7 @@ export default async function StatsPage({
 
           <nav
             aria-label="통계 종류"
-            className="-mx-4 mt-3 grid grid-cols-3 border-b px-2 md:mx-0 md:px-0"
+            className="-mx-4 mt-3 grid grid-cols-4 border-b px-2 md:mx-0 md:px-0"
           >
             {STAT_TYPES.map((item) => {
               const isActive = item.value === type
@@ -104,8 +106,10 @@ async function StatsBody({ type, from }: { type: StatType; from: string }) {
         <SalesSummary from={from} />
       ) : type === "expenses" ? (
         <ExpenseSummary from={from} categories={(await getExpenseCategories()).tree} />
-      ) : (
+      ) : type === "dispatches" ? (
         <DispatchSummary from={from} />
+      ) : (
+        <ProfitSummary from={from} />
       )}
     </MonthSwipe>
   )
